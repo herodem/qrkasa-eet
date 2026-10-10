@@ -24,7 +24,8 @@ project.yml           iOS project for XcodeGen (Mac only)
 
 ```cmd
 cargo run --release
-cargo test --workspace
+cargo test
+cargo test -p qrkasa-core
 ```
 
 The release build is a single `target\release\qrkasa-eet.exe` (no DLLs needed besides the system

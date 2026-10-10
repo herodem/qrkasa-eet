@@ -1,20 +1,14 @@
-[workspace]
-resolver = "2"
-members = [".", "crates/qrkasa-core"]
-
-[workspace.package]
-edition = "2021"
-version = "0.1.0"
-license = "MIT"
-rust-version = "1.85"
+# No [workspace] here on purpose: cargo-apk (Android build) refuses a package that is also
+# a workspace root. The core crate is a plain path dependency; test it with
+# `cargo test -p qrkasa-core`.
 
 [package]
 name = "qrkasa-eet"
 description = "QR Kasa EET – point of sale with QR payments and EET 2.0"
-version.workspace = true
-edition.workspace = true
-license.workspace = true
-rust-version.workspace = true
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+rust-version = "1.85"
 build = "build.rs"
 
 # The library holds the whole app. Android loads it as a shared library (cdylib) and calls
