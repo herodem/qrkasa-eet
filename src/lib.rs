@@ -76,3 +76,26 @@ fn center_on_screen(ui: &AppWindow) -> bool {
         })
         .unwrap_or(false)
 }
+
+/// Android entry point, called by the activity glue when the app starts.
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+fn android_main(app: slint::android::AndroidApp) {
+    // `adb logcat -s qrkasa` shows these; a panic would otherwise vanish without a trace
+    android_logger::init_once(
+        android_logger::Config::default().with_max_level(log::LevelFilter::Info).with_tag("qrkasa"),
+    );
+    std::panic::set_hook(Box::new(|info| {
+        log::error!("PANIC: {info}\n{}", std::backtrace::Backtrace::force_capture());
+    }));
+    log::info!("starting, data dir {:?}", app.internal_data_path());
+
+    let dirs = Dirs {
+        // private app storage, e.g. /data/data/cz.qrkasaeet.app/files
+        data: app.internal_data_path().unwrap_or_else(|| std::path::PathBuf::from(".")),
+        // reachable over USB: Android/data/cz.qrkasaeet.app/files – the certificate goes here
+        import: app.external_data_path(),
+    };
+    slint::android::init(app).expect("cannot initialise the Android backend");
+    run_with(dirs);
+}

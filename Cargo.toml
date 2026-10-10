@@ -34,6 +34,9 @@ chrono-tz = "0.10"
 slint = { version = "1.18", features = ["backend-android-activity-06"] }
 jni = "0.21"
 ndk-context = "0.1"
+# Rust output (errors, panics) goes nowhere on Android – send it to logcat instead
+android_logger = "0.14"
+log = "0.4"
 
 # Native file dialog on desktop. Phones import the certificate from the app's folder.
 [target.'cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))'.dependencies]
