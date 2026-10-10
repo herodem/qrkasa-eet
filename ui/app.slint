@@ -1,0 +1,66 @@
+// Main window. Shows one page at a time plus the overlays on top. Everything is kept
+// inside the safe area (notch, status bar and gesture bar on phones).
+
+import { Api, Tr, Page, ReceiptRow, DetailRow, IncomingRow } from "api.slint";
+import { Theme } from "theme.slint";
+import { HomePage } from "home.slint";
+import { PaymentPage } from "payment.slint";
+import { SettingsPage } from "settings.slint";
+import { IncomingPage } from "incoming.slint";
+import { PasswordDialog, ReceiptSheet, ResultDialog, Toast } from "dialogs.slint";
+
+// generated as Rust types
+export { Api, Tr, Page, ReceiptRow, DetailRow, IncomingRow }
+
+export component AppWindow inherits Window {
+    title: "QR Kasa EET";
+    icon: @image-url("icons/app.png");
+    preferred-width: 1000px;
+    preferred-height: 720px;
+    min-width: 340px;
+    min-height: 520px;
+    background: Theme.background;
+
+    safe := Rectangle {
+        x: root.safe-area-insets.left;
+        y: root.safe-area-insets.top;
+        width: root.width - root.safe-area-insets.left - root.safe-area-insets.right;
+        height: root.height - root.safe-area-insets.top - root.safe-area-insets.bottom;
+
+        if Api.page == Page.home: HomePage {
+            width: 100%;
+            height: 100%;
+        }
+        if Api.page == Page.payment: PaymentPage {
+            width: 100%;
+            height: 100%;
+        }
+        if Api.page == Page.settings: SettingsPage {
+            width: 100%;
+            height: 100%;
+        }
+        if Api.page == Page.incoming: IncomingPage {
+            width: 100%;
+            height: 100%;
+        }
+
+        if Api.detail-visible: ReceiptSheet {
+            width: 100%;
+            height: 100%;
+        }
+        if Api.password-visible: PasswordDialog {
+            width: 100%;
+            height: 100%;
+        }
+        if Api.result-visible: ResultDialog {
+            width: 100%;
+            height: 100%;
+        }
+        if Api.toast != "": Toast {
+            text: Api.toast;
+            width: min(safe.width - 32px, 560px);
+            x: (safe.width - self.width) / 2;
+            y: safe.height - self.height - 24px;
+        }
+    }
+}

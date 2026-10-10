@@ -1,0 +1,36 @@
+[package]
+name = "qrkasa-core"
+description = "QRkasa core: Czech EET 2.0 sales reporting, QR payments (SPAYD), Fio bank API, payment matching"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+default = ["net"]
+# Network access (EET submission, Fio API). Without it the crate is fully offline:
+# message building/signing, QR codes and payment matching still work.
+net = ["dep:ureq"]
+
+[dependencies]
+# Pure-Rust crypto, so the crate cross-compiles for iOS/Android (flutter_rust_bridge)
+# without OpenSSL.
+rsa = "0.9"
+sha1 = "0.10"
+sha2 = { version = "0.10", features = ["oid"] }
+hmac = "0.12"
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
+des = "0.8"
+rc2 = "0.8"
+aes = "0.8"
+cbc = { version = "0.1", features = ["alloc"] }
+
+base64 = "0.22"
+uuid = { version = "1", features = ["v4"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
+chrono-tz = "0.10"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+
+ureq = { version = "2.10", optional = true, default-features = false, features = ["tls"] }

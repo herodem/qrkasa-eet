@@ -1,0 +1,282 @@
+// Settings: language, EET (certificate, registration unit, environment), QR account, bank.
+// Text fields are bound two-way to Api; Rust reads them when "Save" is pressed.
+
+import { ComboBox, LineEdit, ScrollView, Switch } from "std-widgets.slint";
+import { Api, Tr } from "api.slint";
+import { Theme } from "theme.slint";
+import { AppButton, ButtonKind, BusyBar, Segment, TopBar } from "widgets.slint";
+
+component SectionTitle inherits VerticalLayout {
+    in property <string> text;
+    padding-top: 22px;
+    padding-bottom: 2px;
+    Text {
+        text: root.text;
+        font-size: 15px;
+        font-weight: 700;
+        color: Theme.primary;
+    }
+}
+
+// Label above an input, hint or error below it.
+component Field inherits VerticalLayout {
+    in property <string> label;
+    in property <string> hint;
+    in property <string> error;
+    spacing: 4px;
+
+    Text {
+        text: root.label;
+        font-size: 13px;
+        color: Theme.on-surface-variant;
+    }
+    @children
+    if root.error != "": Text {
+        text: root.error;
+        font-size: 12px;
+        color: Theme.error;
+        wrap: word-wrap;
+    }
+    if root.error == "" && root.hint != "": Text {
+        text: root.hint;
+        font-size: 12px;
+        color: Theme.on-surface-variant;
+        wrap: word-wrap;
+    }
+}
+
+export component SettingsPage inherits Rectangle {
+    background: Theme.background;
+
+    VerticalLayout {
+        TopBar {
+            title: Tr.t("settings.title");
+            show-back: true;
+            back => {
+                Api.close-settings();
+            }
+            AppButton {
+                kind: ButtonKind.text;
+                text: Tr.t("common.save");
+                enabled: !Api.busy;
+                clicked => {
+                    Api.save-settings();
+                }
+            }
+        }
+        BusyBar {
+            running: Api.busy;
+        }
+
+        ScrollView {
+            vertical-stretch: 1;
+            mouse-drag-pan-enabled: Api.touch;
+
+            HorizontalLayout {
+                alignment: center;
+
+                VerticalLayout {
+                    max-width: 672px;
+                    horizontal-stretch: 1;
+                    padding: 16px;
+                    padding-top: 0px;
+                    padding-bottom: 40px;
+                    spacing: 10px;
+
+                    // ---------------------------------------------- language
+                    SectionTitle {
+                        text: Tr.t("settings.language");
+                    }
+                    ComboBox {
+                        model: Api.languages;
+                        current-index <=> Api.language-index;
+                        selected(value) => {
+                            Api.language-changed(self.current-index);
+                        }
+                    }
+
+                    // ---------------------------------------------- EET
+                    SectionTitle {
+                        text: Tr.t("settings.eet");
+                    }
+                    Switch {
+                        text: Tr.t("settings.eet_enabled");
+                        checked <=> Api.eet-enabled;
+                        toggled => {
+                            Api.eet-toggled(self.checked);
+                        }
+                    }
+
+                    Rectangle {
+                        background: Theme.surface;
+                        border-radius: 16px;
+                        border-width: 1px;
+                        border-color: Theme.divider;
+
+                        VerticalLayout {
+                            padding: 16px;
+                            spacing: 12px;
+
+                            HorizontalLayout {
+                                spacing: 12px;
+                                VerticalLayout {
+                                    alignment: start;
+                                    horizontal-stretch: 0;
+                                    Image {
+                                        source: @image-url("icons/key.svg");
+                                        colorize: Api.has-cert ? Theme.primary : Theme.outline;
+                                        width: 24px;
+                                        height: 24px;
+                                    }
+                                }
+                                VerticalLayout {
+                                    spacing: 2px;
+                                    horizontal-stretch: 1;
+                                    Text {
+                                        text: Tr.t("settings.cert");
+                                        font-size: 16px;
+                                        font-weight: 600;
+                                        color: Theme.on-surface;
+                                    }
+                                    Text {
+                                        text: Api.cert-text;
+                                        color: Theme.on-surface-variant;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                            }
+                            AppButton {
+                                kind: ButtonKind.tonal;
+                                icon: @image-url("icons/upload.svg");
+                                text: Tr.t("settings.cert_import");
+                                enabled: !Api.busy;
+                                clicked => {
+                                    Api.import-cert();
+                                }
+                            }
+                            if Api.has-cert: AppButton {
+                                kind: ButtonKind.text;
+                                text: Tr.t("settings.cert_remove");
+                                enabled: !Api.busy;
+                                clicked => {
+                                    Api.remove-cert();
+                                }
+                            }
+                            if Api.import-hint != "": Text {
+                                text: Api.import-hint;
+                                font-size: 12px;
+                                color: Theme.on-surface-variant;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+
+                    Field {
+                        label: Tr.t("settings.unit");
+                        hint: Tr.t("settings.unit_hint");
+                        LineEdit {
+                            text <=> Api.unit-id;
+                            input-type: InputType.number;
+                        }
+                    }
+                    Field {
+                        label: Tr.t("settings.register");
+                        LineEdit {
+                            text <=> Api.register-id;
+                        }
+                    }
+
+                    Text {
+                        text: Tr.t("settings.environment");
+                        font-size: 13px;
+                        color: Theme.on-surface-variant;
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Segment {
+                            text: Tr.t("settings.env_test");
+                            selected: !Api.production;
+                            clicked => {
+                                Api.production = false;
+                                Api.production-changed(false);
+                            }
+                        }
+                        Segment {
+                            text: Tr.t("settings.env_prod");
+                            selected: Api.production;
+                            clicked => {
+                                Api.production = true;
+                                Api.production-changed(true);
+                            }
+                        }
+                    }
+                    if Api.production: Text {
+                        text: Tr.t("settings.env_prod_warning");
+                        font-size: 12px;
+                        color: Theme.error;
+                        wrap: word-wrap;
+                    }
+                    AppButton {
+                        kind: ButtonKind.outlined;
+                        icon: @image-url("icons/check-circle.svg");
+                        text: Tr.t("settings.verify");
+                        enabled: !Api.busy && Api.has-cert;
+                        clicked => {
+                            Api.verify-eet();
+                        }
+                    }
+
+                    // ---------------------------------------------- QR payments
+                    SectionTitle {
+                        text: Tr.t("settings.qr");
+                    }
+                    Field {
+                        label: Tr.t("settings.account");
+                        hint: Tr.t("settings.account_hint");
+                        error: Api.account-error;
+                        LineEdit {
+                            text <=> Api.account;
+                        }
+                    }
+                    Field {
+                        label: Tr.t("settings.recipient");
+                        LineEdit {
+                            text <=> Api.recipient;
+                        }
+                    }
+
+                    // ---------------------------------------------- bank
+                    SectionTitle {
+                        text: Tr.t("settings.bank");
+                    }
+                    Field {
+                        label: Tr.t("settings.fio_token");
+                        hint: Api.has-bank ? Tr.t("settings.fio_token_set") : "";
+                        LineEdit {
+                            text <=> Api.fio-token;
+                            input-type: InputType.password;
+                        }
+                    }
+                    if Api.has-bank: AppButton {
+                        kind: ButtonKind.text;
+                        text: Tr.t("settings.fio_token_remove");
+                        clicked => {
+                            Api.remove-token();
+                        }
+                    }
+
+                    Rectangle {
+                        height: 8px;
+                    }
+                    AppButton {
+                        text: Tr.t("common.save");
+                        enabled: !Api.busy;
+                        clicked => {
+                            Api.save-settings();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

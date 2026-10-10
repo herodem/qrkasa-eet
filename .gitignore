@@ -1,0 +1,12 @@
+/target
+*.tmp
+
+# certificates contain private keys – never commit them (test fixtures are dummies)
+*.p12
+*.pfx
+!crates/qrkasa-core/tests/fixtures/*.p12
+certs/
+
+# generated on the Mac by xcodegen
+*.xcodeproj
+Info.plist

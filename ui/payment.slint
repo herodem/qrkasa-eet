@@ -1,0 +1,159 @@
+// QR payment: shows the QR code and waits for the money.
+// With a bank set up Rust checks automatically; the payment can always be confirmed by hand.
+
+import { ScrollView, Spinner } from "std-widgets.slint";
+import { Api, Tr } from "api.slint";
+import { Theme } from "theme.slint";
+import { AppButton, ButtonKind, TopBar } from "widgets.slint";
+import { ConfirmDialog } from "dialogs.slint";
+
+export component PaymentPage inherits Rectangle {
+    property <bool> ask-manual;
+    property <bool> ask-cancel;
+
+    background: Theme.background;
+
+    VerticalLayout {
+        TopBar {
+            title: Tr.t("pay.title");
+            show-back: !Api.pay-finishing;
+            back => {
+                root.ask-cancel = true;
+            }
+        }
+
+        ScrollView {
+            vertical-stretch: 1;
+            mouse-drag-pan-enabled: Api.touch;
+
+            HorizontalLayout {
+                alignment: center;
+
+                VerticalLayout {
+                    max-width: 440px;
+                    horizontal-stretch: 1;
+                    padding: 20px;
+                    spacing: 10px;
+
+                    Text {
+                        text: Api.pay-amount;
+                        font-size: 40px;
+                        font-weight: 600;
+                        color: Theme.on-surface;
+                        horizontal-alignment: center;
+                    }
+
+                    if Api.pay-error != "": Text {
+                        text: Api.pay-error;
+                        color: Theme.error;
+                        wrap: word-wrap;
+                        horizontal-alignment: center;
+                    }
+                    if Api.pay-error == "": HorizontalLayout {
+                        alignment: center;
+                        // QR codes need a light background, also in dark mode
+                        Rectangle {
+                            width: 296px;
+                            height: 296px;
+                            background: white;
+                            border-radius: 20px;
+                            Image {
+                                source: Api.qr;
+                                width: 264px;
+                                height: 264px;
+                                x: 16px;
+                                y: 16px;
+                            }
+                        }
+                    }
+
+                    Text {
+                        text: Tr.t("pay.scan");
+                        font-size: 16px;
+                        color: Theme.on-surface;
+                        horizontal-alignment: center;
+                        wrap: word-wrap;
+                    }
+                    Text {
+                        text: Tr.t("pay.vs") + ": " + Api.pay-vs;
+                        color: Theme.on-surface-variant;
+                        horizontal-alignment: center;
+                    }
+
+                    Rectangle {
+                        height: 8px;
+                    }
+
+                    if Api.pay-finishing: HorizontalLayout {
+                        alignment: center;
+                        Spinner {
+                            indeterminate: true;
+                            width: 40px;
+                            height: 40px;
+                        }
+                    }
+                    if !Api.pay-finishing: VerticalLayout {
+                        spacing: 8px;
+
+                        Text {
+                            text: Api.pay-status;
+                            color: Theme.on-surface;
+                            horizontal-alignment: center;
+                            wrap: word-wrap;
+                        }
+                        if Api.has-bank: AppButton {
+                            kind: ButtonKind.tonal;
+                            icon: @image-url("icons/bank.svg");
+                            text: Api.pay-check-label;
+                            enabled: Api.pay-check-enabled;
+                            loading: Api.pay-checking;
+                            clicked => {
+                                Api.pay-check();
+                            }
+                        }
+                        AppButton {
+                            height: 56px;
+                            icon: @image-url("icons/check.svg");
+                            text: Tr.t("pay.paid_manual");
+                            clicked => {
+                                root.ask-manual = true;
+                            }
+                        }
+                        AppButton {
+                            kind: ButtonKind.text;
+                            text: Tr.t("pay.cancel");
+                            clicked => {
+                                root.ask-cancel = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if root.ask-manual: ConfirmDialog {
+        width: 100%;
+        height: 100%;
+        text: Tr.t("pay.paid_manual_confirm");
+        yes => {
+            root.ask-manual = false;
+            Api.pay-manual();
+        }
+        no => {
+            root.ask-manual = false;
+        }
+    }
+    if root.ask-cancel: ConfirmDialog {
+        width: 100%;
+        height: 100%;
+        text: Tr.t("pay.cancel_confirm");
+        yes => {
+            root.ask-cancel = false;
+            Api.pay-cancel();
+        }
+        no => {
+            root.ask-cancel = false;
+        }
+    }
+}

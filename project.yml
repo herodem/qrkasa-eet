@@ -1,0 +1,44 @@
+# iOS project description for XcodeGen (run `xcodegen` on a Mac, then open QRKasaEET.xcodeproj).
+# Based on the Slint iOS guide; Xcode builds the Rust binary through build_for_ios_with_cargo.bash.
+name: QRKasaEET
+
+options:
+  bundleIdPrefix: cz.qrkasa
+
+settings:
+  ENABLE_USER_SCRIPT_SANDBOXING: NO
+
+targets:
+  QRKasaEET:
+    type: application
+    platform: iOS
+    deploymentTarget: "15.0"
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: cz.qrkasa.slint
+      # set your Apple developer team here (or in Xcode → Signing & Capabilities)
+      DEVELOPMENT_TEAM: ""
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: QR Kasa EET
+        CADisableMinimumFrameDurationOnPhone: true
+        # Documents folder visible in the Files app → copy the .p12 certificate there
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        # only standard HTTPS – no export compliance paperwork needed
+        ITSAppUsesNonExemptEncryption: false
+        UILaunchScreen:
+          - ImageRespectSafeAreaInsets: false
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+          UISceneConfigurations:
+            UIWindowSceneSessionRoleApplication:
+              - UISceneConfigurationName: Slint
+                UISceneDelegateClassName: SlintWindowSceneDelegate
+    sources: []
+    postCompileScripts:
+      - script: |
+          ./build_for_ios_with_cargo.bash qrkasa-eet
+        name: Build Rust (cargo)
+        outputFileLists:
+          $TARGET_BUILD_DIR/$EXECUTABLE_PATH

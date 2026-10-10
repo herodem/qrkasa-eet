@@ -1,0 +1,150 @@
+// Interface between the UI and the Rust controller (src/controller.rs).
+// Rust fills the `in` properties and handles the callbacks; the .slint files only display.
+
+export enum Page { home, payment, settings, incoming }
+
+// One line of the receipt list: kind 0 = receipt, 1 = day header (amount = day,
+// subtitle = day summary), 2 = end of the list (amount = text).
+export struct ReceiptRow {
+    kind: int,
+    no: string,
+    amount: string,
+    subtitle: string,
+    qr: bool,
+    cancelled: bool,
+    // EET state: 0 not reported (off / cancelled), 1 reported, 2 sending, 3 error, 4 waiting
+    eet: int,
+}
+
+export struct DetailRow {
+    label: string,
+    value: string,
+}
+
+// A bank payment that belongs to no receipt ("Bank payments" screen).
+export struct IncomingRow {
+    id: string,
+    date: string,
+    amount: string,
+    who: string,
+    note: string,
+    reason: string,
+    // question shown before registering it
+    confirm: string,
+    // hidden by the user (shown only with "show hidden")
+    hidden: bool,
+}
+
+// Translations. Usage: `Tr.t("home.cash")`. Texts live in src/i18n.rs; changing `lang`
+// re-evaluates every text in the UI.
+export global Tr {
+    in property <string> lang: "cs";
+    pure callback lookup(string, string) -> string;
+
+    public pure function t(key: string) -> string {
+        return lookup(lang, key);
+    }
+}
+
+export global Api {
+    // ------------------------------------------------------------ app-wide
+    in-out property <Page> page: Page.home;
+    // a background job is running (bank check, certificate import, EET verification)
+    in property <bool> busy;
+    in property <string> toast;
+    in property <bool> has-bank;
+    // phone / tablet: drag to scroll
+    in property <bool> touch;
+
+    // ------------------------------------------------------------ home
+    in property <string> amount-text;
+    in property <[ReceiptRow]> today;
+    callback key(string);
+    callback pay-qr();
+    callback pay-cash();
+    callback check-all();
+    callback open-receipt(string);
+    callback open-settings();
+
+    // ------------------------------------------------------------ QR payment
+    in property <image> qr;
+    in property <string> pay-amount;
+    in property <string> pay-vs;
+    in property <string> pay-error;
+    in property <string> pay-status;
+    in property <string> pay-check-label;
+    in property <bool> pay-check-enabled;
+    in property <bool> pay-checking;
+    in property <bool> pay-finishing;
+    callback pay-check();
+    // both confirmed by the user in the UI first
+    callback pay-manual();
+    callback pay-cancel();
+
+    // ------------------------------------------------------------ receipt detail
+    in property <bool> detail-visible;
+    in property <string> detail-title;
+    in property <[DetailRow]> detail-rows;
+    in property <string> detail-pok;
+    in property <string> detail-message;
+    in property <bool> detail-busy;
+    in property <bool> detail-can-check;
+    in property <bool> detail-can-resend;
+    callback detail-check();
+    callback detail-resend();
+    callback detail-close();
+
+    // ------------------------------------------------------------ bank payments
+    in property <[IncomingRow]> incoming;
+    in property <string> incoming-status;
+    in property <string> incoming-load-label;
+    in property <bool> incoming-load-enabled;
+    in property <bool> incoming-loading;
+    callback open-incoming();
+    callback close-incoming();
+    callback incoming-load();
+    callback incoming-register(string);
+    callback incoming-ignore(string);
+    callback incoming-unhide(string);
+    in-out property <bool> incoming-show-hidden;
+    in property <string> incoming-hidden-label;
+    callback incoming-show-hidden-changed(bool);
+
+    // ------------------------------------------------------------ result dialog
+    in property <bool> result-visible;
+    in property <bool> result-ok;
+    in property <string> result-title;
+    in property <string> result-text;
+    callback result-closed();
+
+    // ------------------------------------------------------------ certificate password
+    in property <bool> password-visible;
+    in property <string> password-subtitle;
+    callback password-entered(string);
+    callback password-cancelled();
+
+    // ------------------------------------------------------------ settings
+    in property <[string]> languages;
+    in-out property <int> language-index;
+    in-out property <bool> eet-enabled;
+    in-out property <bool> production;
+    in-out property <string> unit-id;
+    in-out property <string> register-id;
+    in-out property <string> account;
+    in-out property <string> recipient;
+    in-out property <string> fio-token;
+    in property <string> account-error;
+    in property <bool> has-cert;
+    in property <string> cert-text;
+    // phones: where to copy the .p12 file
+    in property <string> import-hint;
+    callback close-settings();
+    callback save-settings();
+    callback language-changed(int);
+    callback eet-toggled(bool);
+    callback production-changed(bool);
+    callback import-cert();
+    callback remove-cert();
+    callback verify-eet();
+    callback remove-token();
+}

@@ -1,0 +1,446 @@
+//! Czech (default) and English texts, money and date formatting.
+//!
+//! Keys are shared with the Slint UI (`Tr.t("home.cash")`). Add a language by adding a
+//! table with the same keys and an entry in [`LANGUAGES`]. Placeholders: `{name}`.
+
+use chrono::{DateTime, Utc};
+use chrono_tz::Europe::Prague;
+
+/// Language code and its name in that language (shown in the settings).
+pub const LANGUAGES: &[(&str, &str)] = &[("cs", "Čeština"), ("en", "English")];
+
+fn table(lang: &str) -> &'static [(&'static str, &'static str)] {
+    match lang {
+        "en" => EN,
+        _ => CS,
+    }
+}
+
+fn find(table: &[(&'static str, &'static str)], key: &str) -> Option<&'static str> {
+    table.iter().find(|(k, _)| *k == key).map(|(_, v)| *v)
+}
+
+/// Translated text; falls back to Czech, then to the key itself.
+pub fn t(lang: &str, key: &str) -> String {
+    find(table(lang), key).or_else(|| find(CS, key)).unwrap_or(key).to_string()
+}
+
+/// Translated text with `{name}` placeholders replaced.
+pub fn tf(lang: &str, key: &str, args: &[(&str, &str)]) -> String {
+    let mut s = t(lang, key);
+    for (k, v) in args {
+        s = s.replace(&format!("{{{k}}}"), v);
+    }
+    s
+}
+
+/// Money: `1 234 Kč` / `1 234,50 Kč` (cs), `CZK 1,234.50` (en).
+pub fn money(lang: &str, hellers: i64) -> String {
+    let cs = lang != "en";
+    let whole = (hellers.unsigned_abs() / 100).to_string();
+    let cents = hellers.unsigned_abs() % 100;
+    let sep = if cs { '\u{a0}' } else { ',' };
+    let mut num = String::new();
+    for (i, ch) in whole.chars().enumerate() {
+        if i > 0 && (whole.len() - i) % 3 == 0 {
+            num.push(sep);
+        }
+        num.push(ch);
+    }
+    if cents != 0 {
+        num.push(if cs { ',' } else { '.' });
+        num.push_str(&format!("{cents:02}"));
+    }
+    let sign = if hellers < 0 { "-" } else { "" };
+    if cs {
+        format!("{sign}{num}\u{a0}Kč")
+    } else {
+        format!("{sign}CZK\u{a0}{num}")
+    }
+}
+
+/// `14:05` in Czech time.
+pub fn time(t: DateTime<Utc>) -> String {
+    t.with_timezone(&Prague).format("%H:%M").to_string()
+}
+
+/// `9. 1. 2027` (cs) / `2027-01-09` (en).
+pub fn date(lang: &str, d: chrono::NaiveDate) -> String {
+    if lang == "en" {
+        d.format("%Y-%m-%d").to_string()
+    } else {
+        d.format("%-d. %-m. %Y").to_string()
+    }
+}
+
+/// List header: "Dnes", "Včera", or "pátek 9. 10. 2026".
+pub fn day_label(lang: &str, d: chrono::NaiveDate, today: chrono::NaiveDate) -> String {
+    use chrono::Datelike;
+    if d == today {
+        return t(lang, "home.today");
+    }
+    if d.succ_opt() == Some(today) {
+        return t(lang, "home.yesterday");
+    }
+    const CS: [&str; 7] = ["pondělí", "úterý", "středa", "čtvrtek", "pátek", "sobota", "neděle"];
+    const EN: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+    let wd = d.weekday().num_days_from_monday() as usize;
+    if lang == "en" {
+        format!("{} {}", EN[wd], date(lang, d))
+    } else {
+        format!("{} {}", CS[wd], date(lang, d))
+    }
+}
+
+/// "1 účtenka", "3 účtenky", "5 účtenek" / "1 receipt", "3 receipts".
+pub fn receipts_count(lang: &str, n: usize) -> String {
+    let key = if lang == "en" {
+        if n == 1 {
+            "home.receipts_one"
+        } else {
+            "home.receipts_many"
+        }
+    } else {
+        match n {
+            1 => "home.receipts_one",
+            2..=4 => "home.receipts_few",
+            _ => "home.receipts_many",
+        }
+    };
+    tf(lang, key, &[("n", &n.to_string())])
+}
+
+/// `9. 1. 2027 14:05` (cs) / `2027-01-09 14:05` (en), Czech time.
+pub fn date_time(lang: &str, t: DateTime<Utc>) -> String {
+    let p = t.with_timezone(&Prague);
+    if lang == "en" {
+        p.format("%Y-%m-%d %H:%M").to_string()
+    } else {
+        p.format("%-d. %-m. %Y %H:%M").to_string()
+    }
+}
+
+/// Certificate `notAfter` (`270514094519Z` or `20270514094519Z`) → `14. 5. 2027` / `2027-05-14`.
+pub fn cert_date(lang: &str, not_after: Option<&str>) -> String {
+    let Some(s) = not_after.filter(|s| s.is_ascii() && s.len() >= 13) else {
+        return "?".into();
+    };
+    let long = s.len() >= 15;
+    let (y, o) = if long { (s[0..4].to_string(), 4) } else { (format!("20{}", &s[0..2]), 2) };
+    let (Ok(m), Ok(d)) = (s[o..o + 2].parse::<u32>(), s[o + 2..o + 4].parse::<u32>()) else {
+        return "?".into();
+    };
+    if lang == "en" {
+        format!("{y}-{m:02}-{d:02}")
+    } else {
+        format!("{d}. {m}. {y}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn money_formats() {
+        assert_eq!(money("cs", 123450), "1\u{a0}234,50\u{a0}Kč");
+        assert_eq!(money("cs", 80000), "800\u{a0}Kč");
+        assert_eq!(money("en", 123450), "CZK\u{a0}1,234.50");
+        assert_eq!(money("cs", 0), "0\u{a0}Kč");
+    }
+
+    #[test]
+    fn fallback_and_placeholders() {
+        assert_eq!(t("xx", "home.cash"), "Hotově");
+        assert_eq!(t("en", "no.such.key"), "no.such.key");
+        assert_eq!(tf("en", "pay.check_in", &[("s", "12")]), "Check in 12 s");
+    }
+
+    #[test]
+    fn same_keys_in_all_languages() {
+        for (k, _) in CS {
+            assert!(find(EN, k).is_some(), "missing in EN: {k}");
+        }
+        for (k, _) in EN {
+            assert!(find(CS, k).is_some(), "missing in CS: {k}");
+        }
+    }
+
+    #[test]
+    fn cert_dates() {
+        assert_eq!(cert_date("cs", Some("270514094519Z")), "14. 5. 2027");
+        assert_eq!(cert_date("en", Some("20270514094519Z")), "2027-05-14");
+        assert_eq!(cert_date("cs", None), "?");
+    }
+}
+
+// ---------------------------------------------------------------------------- texts
+
+const CS: &[(&str, &str)] = &[
+    ("app.title", "QR Kasa EET"),
+    ("home.qr", "QR platba"),
+    ("home.cash", "Hotově"),
+    ("home.today", "Dnes"),
+    ("home.today_summary", "{count} účtenek · {total}"),
+    ("home.no_receipts", "Zatím žádné účtenky"),
+    ("home.no_receipts_day", "Žádné účtenky"),
+    ("home.yesterday", "Včera"),
+    ("home.end", "Starší účtenky nejsou"),
+    ("home.receipts_one", "{n} účtenka"),
+    ("home.receipts_few", "{n} účtenky"),
+    ("home.receipts_many", "{n} účtenek"),
+    ("incoming.show_hidden", "Zobrazit skryté ({n})"),
+    ("incoming.unhide", "Obnovit"),
+    ("incoming.hidden", "Skryto"),
+    ("home.registered", "zaevidováno {date}"),
+    ("receipt.registered", "Zaevidováno"),
+    ("receipt.payer", "Plátce"),
+    ("receipt.payer_account", "Účet plátce"),
+    ("home.prev_day", "Předchozí den"),
+    ("home.next_day", "Další den"),
+    ("home.check_payments", "Zkontrolovat došlé platby"),
+    ("home.enter_amount", "Zadejte částku"),
+    ("home.setup_account", "Pro QR platby nejdřív nastavte číslo účtu"),
+    ("pay.title", "QR platba"),
+    ("pay.scan", "Naskenujte kód v bankovní aplikaci"),
+    ("pay.vs", "Variabilní symbol"),
+    ("pay.account", "Účet"),
+    ("pay.waiting", "Čekám na platbu…"),
+    ("pay.check", "Ověřit v bance"),
+    ("pay.check_in", "Ověřit za {s} s"),
+    ("pay.checking", "Ověřuji…"),
+    ("pay.not_found", "Platba zatím nedorazila"),
+    ("pay.paid_manual", "Zaplaceno"),
+    ("pay.paid_manual_confirm", "Opravdu potvrdit platbu bez ověření v bance?"),
+    ("pay.cancel", "Zrušit"),
+    ("pay.cancel_confirm", "Zrušit tuto platbu?"),
+    ("pay.received", "Platba přijata"),
+    ("pay.tip", "včetně dýška {tip}"),
+    ("pay.underpaid", "Přišlo jen {received}, chybí {missing}"),
+    ("pay.no_bank", "Banka není nastavená – potvrďte platbu ručně"),
+    ("pay.auto_check", "Kontroluji automaticky každých 30 s"),
+    ("receipt.title", "Účtenka {no}"),
+    ("receipt.amount", "Částka"),
+    ("receipt.method", "Způsob platby"),
+    ("receipt.time", "Čas"),
+    ("receipt.payment", "Platba"),
+    ("receipt.eet", "EET"),
+    ("receipt.pok", "Potvrzovací kód (POK)"),
+    ("receipt.resend", "Odeslat znovu do EET"),
+    ("receipt.check", "Ověřit platbu v bance"),
+    ("method.qr", "QR platba"),
+    ("method.cash", "Hotově"),
+    ("payment.pending", "Čeká na platbu"),
+    ("payment.paid", "Ověřeno v bance"),
+    ("payment.cash", "Zaplaceno hotově"),
+    ("payment.manual", "Potvrzeno ručně"),
+    ("payment.underpaid", "Nedoplatek"),
+    ("payment.cancelled", "Zrušeno"),
+    ("eet.ok", "Zaevidováno"),
+    ("eet.ok_test", "Zaevidováno (testovací prostředí)"),
+    ("eet.pending", "Čeká na odeslání"),
+    ("eet.sending", "Odesílám…"),
+    ("eet.error", "Chyba – odešlete znovu"),
+    ("eet.off", "Neevidováno (EET vypnuto)"),
+    ("eet.not_needed", "—"),
+    ("eet.sent_ok", "Tržba zaevidována, POK {pok}"),
+    ("eet.queued", "EET nedostupné, tržba čeká na odeslání"),
+    ("settings.title", "Nastavení"),
+    ("settings.language", "Jazyk"),
+    ("settings.eet", "EET"),
+    ("settings.eet_enabled", "Evidovat tržby (EET)"),
+    ("settings.cert", "Pokladní certifikát"),
+    ("settings.cert_none", "Certifikát není nahraný"),
+    ("settings.cert_import", "Nahrát certifikát (.p12)"),
+    ("settings.cert_remove", "Odebrat certifikát"),
+    ("settings.cert_password", "Heslo k certifikátu"),
+    ("settings.cert_loaded", "EIČ {eic}, platný do {date}"),
+    ("settings.unit", "Číslo evidenční jednotky"),
+    ("settings.unit_hint", "Přidělené v portálu MOJE daně, např. 11"),
+    ("settings.register", "Označení pokladny"),
+    ("settings.environment", "Prostředí"),
+    ("settings.env_test", "Testovací (Playground)"),
+    ("settings.env_prod", "Ostré"),
+    (
+        "settings.env_prod_warning",
+        "Ostré prostředí: tržby se skutečně evidují. Používejte jen s vlastním certifikátem.",
+    ),
+    ("settings.verify", "Ověřit spojení s EET"),
+    ("settings.verify_ok", "Spojení s EET funguje"),
+    ("settings.qr", "QR platby"),
+    ("settings.account", "Číslo účtu"),
+    ("settings.account_hint", "např. 2000145399/2010 nebo IBAN"),
+    ("settings.recipient", "Jméno příjemce (nepovinné)"),
+    ("settings.bank", "Ověřování plateb (Fio banka)"),
+    ("settings.fio_token", "Token Fio API (jen pro čtení)"),
+    ("settings.fio_token_set", "Token je uložen"),
+    ("settings.fio_token_remove", "Odebrat token"),
+    ("common.save", "Uložit"),
+    ("common.saved", "Uloženo"),
+    ("common.cancel", "Zrušit"),
+    ("common.ok", "OK"),
+    ("common.yes", "Ano"),
+    ("common.no", "Ne"),
+    ("common.close", "Zavřít"),
+    ("error.cert.invalid", "Neplatný soubor certifikátu"),
+    ("error.cert.wrong_password", "Špatné heslo k certifikátu"),
+    ("error.input.invalid", "Neplatný údaj"),
+    ("error.eet.signing", "Tržbu se nepodařilo podepsat"),
+    ("error.eet.bad_response", "EET vrátilo nesrozumitelnou odpověď"),
+    ("error.net.error", "Chyba sítě – zkontrolujte připojení"),
+    ("error.bank.error", "Chyba při komunikaci s bankou"),
+    ("error.bank.rate_limited", "Banka povoluje jeden dotaz za 30 s"),
+    ("error.unknown", "Neočekávaná chyba"),
+    ("home.checked", "Platby zkontrolovány, nově spárováno: {n}"),
+    ("settings.cert_folder", "Na telefonu zkopírujte soubor .p12 do složky aplikace:\n{path}"),
+    ("settings.cert_not_found", "Ve složce aplikace není žádný soubor .p12 ani .pfx:\n{path}"),
+    ("settings.cert_file", "Soubor {name}"),
+    ("settings.back", "Zpět"),
+    ("common.error", "Chyba"),
+    ("incoming.title", "Nespárované platby"),
+    ("incoming.hint", "Příchozí platby za posledních 90 dní, které nepatří k žádné účtence. Platbu za službu zaevidujte, ostatní skryjte."),
+    ("incoming.load", "Načíst z banky"),
+    ("incoming.load_in", "Načíst za {s} s"),
+    ("incoming.loading", "Načítám platby z banky…"),
+    ("incoming.empty", "Žádné nespárované platby"),
+    ("incoming.register", "Zaevidovat"),
+    ("incoming.ignore", "Skrýt"),
+    ("incoming.confirm", "Zaevidovat platbu {amount} ({who}) jako tržbu a odeslat do EET?"),
+    ("incoming.no_vs", "Bez variabilního symbolu"),
+    ("incoming.unknown_vs", "Neznámý variabilní symbol {vs}"),
+    ("incoming.outside_window", "VS {vs} patří ke starší účtence"),
+    ("incoming.duplicate", "Možná dvojitá platba (VS {vs})"),
+];
+
+const EN: &[(&str, &str)] = &[
+    ("app.title", "QR Kasa EET"),
+    ("home.qr", "QR payment"),
+    ("home.cash", "Cash"),
+    ("home.today", "Today"),
+    ("home.today_summary", "{count} receipts · {total}"),
+    ("home.no_receipts", "No receipts yet"),
+    ("home.no_receipts_day", "No receipts"),
+    ("home.yesterday", "Yesterday"),
+    ("home.end", "No older receipts"),
+    ("home.receipts_one", "{n} receipt"),
+    ("home.receipts_few", "{n} receipts"),
+    ("home.receipts_many", "{n} receipts"),
+    ("incoming.show_hidden", "Show hidden ({n})"),
+    ("incoming.unhide", "Restore"),
+    ("incoming.hidden", "Hidden"),
+    ("home.registered", "registered {date}"),
+    ("receipt.registered", "Registered"),
+    ("receipt.payer", "Payer"),
+    ("receipt.payer_account", "Payer's account"),
+    ("home.prev_day", "Previous day"),
+    ("home.next_day", "Next day"),
+    ("home.check_payments", "Check incoming payments"),
+    ("home.enter_amount", "Enter an amount"),
+    ("home.setup_account", "Set up your account number first"),
+    ("pay.title", "QR payment"),
+    ("pay.scan", "Scan the code in a banking app"),
+    ("pay.vs", "Variable symbol"),
+    ("pay.account", "Account"),
+    ("pay.waiting", "Waiting for payment…"),
+    ("pay.check", "Check with bank"),
+    ("pay.check_in", "Check in {s} s"),
+    ("pay.checking", "Checking…"),
+    ("pay.not_found", "Payment has not arrived yet"),
+    ("pay.paid_manual", "Paid"),
+    ("pay.paid_manual_confirm", "Confirm the payment without checking with the bank?"),
+    ("pay.cancel", "Cancel"),
+    ("pay.cancel_confirm", "Cancel this payment?"),
+    ("pay.received", "Payment received"),
+    ("pay.tip", "including a {tip} tip"),
+    ("pay.underpaid", "Only {received} received, {missing} missing"),
+    ("pay.no_bank", "No bank set up – confirm the payment manually"),
+    ("pay.auto_check", "Checking automatically every 30 s"),
+    ("receipt.title", "Receipt {no}"),
+    ("receipt.amount", "Amount"),
+    ("receipt.method", "Payment method"),
+    ("receipt.time", "Time"),
+    ("receipt.payment", "Payment"),
+    ("receipt.eet", "EET"),
+    ("receipt.pok", "Confirmation code (POK)"),
+    ("receipt.resend", "Send to EET again"),
+    ("receipt.check", "Check payment with bank"),
+    ("method.qr", "QR payment"),
+    ("method.cash", "Cash"),
+    ("payment.pending", "Awaiting payment"),
+    ("payment.paid", "Confirmed by bank"),
+    ("payment.cash", "Paid in cash"),
+    ("payment.manual", "Confirmed manually"),
+    ("payment.underpaid", "Underpaid"),
+    ("payment.cancelled", "Cancelled"),
+    ("eet.ok", "Reported"),
+    ("eet.ok_test", "Reported (test environment)"),
+    ("eet.pending", "Waiting to be sent"),
+    ("eet.sending", "Sending…"),
+    ("eet.error", "Error – send again"),
+    ("eet.off", "Not reported (EET off)"),
+    ("eet.not_needed", "—"),
+    ("eet.sent_ok", "Sale reported, POK {pok}"),
+    ("eet.queued", "EET unavailable, sale queued"),
+    ("settings.title", "Settings"),
+    ("settings.language", "Language"),
+    ("settings.eet", "EET"),
+    ("settings.eet_enabled", "Report sales (EET)"),
+    ("settings.cert", "Cash-register certificate"),
+    ("settings.cert_none", "No certificate loaded"),
+    ("settings.cert_import", "Load certificate (.p12)"),
+    ("settings.cert_remove", "Remove certificate"),
+    ("settings.cert_password", "Certificate password"),
+    ("settings.cert_loaded", "EIČ {eic}, valid until {date}"),
+    ("settings.unit", "Registration unit number"),
+    ("settings.unit_hint", "Assigned in the MOJE daně portal, e.g. 11"),
+    ("settings.register", "Register ID"),
+    ("settings.environment", "Environment"),
+    ("settings.env_test", "Test (Playground)"),
+    ("settings.env_prod", "Production"),
+    ("settings.env_prod_warning", "Production: sales are really reported. Use only with your own certificate."),
+    ("settings.verify", "Verify EET connection"),
+    ("settings.verify_ok", "EET connection works"),
+    ("settings.qr", "QR payments"),
+    ("settings.account", "Account number"),
+    ("settings.account_hint", "e.g. 2000145399/2010 or IBAN"),
+    ("settings.recipient", "Recipient name (optional)"),
+    ("settings.bank", "Payment checking (Fio banka)"),
+    ("settings.fio_token", "Fio API token (read-only)"),
+    ("settings.fio_token_set", "Token saved"),
+    ("settings.fio_token_remove", "Remove token"),
+    ("common.save", "Save"),
+    ("common.saved", "Saved"),
+    ("common.cancel", "Cancel"),
+    ("common.ok", "OK"),
+    ("common.yes", "Yes"),
+    ("common.no", "No"),
+    ("common.close", "Close"),
+    ("error.cert.invalid", "Invalid certificate file"),
+    ("error.cert.wrong_password", "Wrong certificate password"),
+    ("error.input.invalid", "Invalid value"),
+    ("error.eet.signing", "Could not sign the sale"),
+    ("error.eet.bad_response", "Unexpected response from EET"),
+    ("error.net.error", "Network error – check the connection"),
+    ("error.bank.error", "Bank communication error"),
+    ("error.bank.rate_limited", "The bank allows one request per 30 s"),
+    ("error.unknown", "Unexpected error"),
+    ("home.checked", "Payments checked, newly matched: {n}"),
+    ("settings.cert_folder", "On a phone, copy the .p12 file into the app folder:\n{path}"),
+    ("settings.cert_not_found", "No .p12 or .pfx file in the app folder:\n{path}"),
+    ("settings.cert_file", "File {name}"),
+    ("settings.back", "Back"),
+    ("common.error", "Error"),
+    ("incoming.title", "Unmatched payments"),
+    ("incoming.hint", "Incoming payments of the last 90 days that belong to no receipt. Register payments for services, hide the others."),
+    ("incoming.load", "Load from bank"),
+    ("incoming.load_in", "Load in {s} s"),
+    ("incoming.loading", "Loading payments from the bank…"),
+    ("incoming.empty", "No unmatched payments"),
+    ("incoming.register", "Register"),
+    ("incoming.ignore", "Hide"),
+    ("incoming.confirm", "Register the payment {amount} ({who}) as a sale and send it to EET?"),
+    ("incoming.no_vs", "No variable symbol"),
+    ("incoming.unknown_vs", "Unknown variable symbol {vs}"),
+    ("incoming.outside_window", "VS {vs} belongs to an older receipt"),
+    ("incoming.duplicate", "Possible double payment (VS {vs})"),
+];

@@ -1,0 +1,29 @@
+// App colours (teal-green, like the Flutter version), light and dark.
+// Follows the system colour scheme through the style's Palette.
+
+import { Palette } from "std-widgets.slint";
+
+export global Theme {
+    out property <bool> dark: Palette.color-scheme == ColorScheme.dark;
+
+    out property <color> primary: dark ? #5ad5b3 : #0e7c66;
+    out property <color> on-primary: dark ? #00382c : #ffffff;
+    out property <color> primary-container: dark ? #0b5143 : #b4efdc;
+    out property <color> on-primary-container: dark ? #b4efdc : #00201a;
+
+    out property <color> background: dark ? #0f1513 : #f5faf7;
+    out property <color> surface: dark ? #171d1b : #ffffff;
+    out property <color> surface-high: dark ? #2a3330 : #e2ebe7;
+    out property <color> key: dark ? #1d2522 : #e9f1ed;
+    out property <color> on-surface: dark ? #dee4e1 : #171d1b;
+    out property <color> on-surface-variant: dark ? #bfc9c4 : #3f4945;
+    out property <color> outline: dark ? #89938f : #6f7975;
+    out property <color> divider: dark ? #2c3431 : #dbe4e0;
+    out property <color> error: dark ? #ffb4ab : #ba1a1a;
+
+    out property <color> scrim: #00000080;
+    out property <color> pressed: dark ? #ffffff24 : #0000001f;
+    out property <color> hover: dark ? #ffffff12 : #00000010;
+    out property <color> toast-background: dark ? #e3e8e5 : #2c3330;
+    out property <color> toast-text: dark ? #1a1f1d : #f0f4f2;
+}

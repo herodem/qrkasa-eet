@@ -1,0 +1,19 @@
+{
+  "digest_b64": "6f4LSqthrd/dodMmPSz2dAnpEB4vXGw1jt7C1OTxWu4=",
+  "signature_b64": "t/Bi4zqVgKy0BuqDjJeNfl6TdlI4dBPz73+/+zNY0KVP0d63JOlFrNHHEi5gj+T8wnA2mwbXlgLgGlx/Ubg/wzUD/hSFiHwHPT+p1FMafKWMrm88r3hgTpdV+sYTEbWWFCDnmPYIf9rrtvXnWVq7i9uF4EcyHNpXN+gTXgZSX9k4N3QNJA066Dm1mcZ8nwPMlk6CQs9BTzGAINLXL8+PjYbOwHozl1nVsX0tKgtP4j7E/BYQo6hC22dE98Psr3FNy77M3zP5R8HMgxVPTji3jfMgK8A9YptPTxA+LEBfAIEZJ/gY6t+xe5XBYaZMvyewHeq0tcibX1kjGo1IEx1yzw==",
+  "cert_sha256_hex": "48d81d651869b18101a84015a66638c409f4270ca66eee4ccf1cdbc9e897cb9c",
+  "header": {
+    "uuid_zpravy": "b3a09b52-7c87-4014-a496-4c7a53cf9125",
+    "dat_odesl": "2027-01-09T16:45:40+01:00",
+    "prvni_zaslani": "true",
+    "overeni": "true"
+  },
+  "data": {
+    "eic_popl": "CZ00000019",
+    "id_jednotky": "243",
+    "id_pokl": "qrkasa-1",
+    "porad_cis": "2701090157",
+    "dat_trzby": "2027-01-09T16:45:36+01:00",
+    "celk_trzba": "800.00"
+  }
+}

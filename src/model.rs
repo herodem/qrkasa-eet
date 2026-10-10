@@ -1,0 +1,161 @@
+//! Persistent data (stored as JSON in the app's data folder).
+
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Method {
+    Qr,
+    Cash,
+}
+
+impl Method {
+    pub fn key(self) -> &'static str {
+        match self {
+            Method::Qr => "method.qr",
+            Method::Cash => "method.cash",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PaymentState {
+    /// QR shown, money not seen yet.
+    Pending,
+    /// Confirmed by the bank (or cash).
+    Paid,
+    /// Confirmed by hand without the bank; a later bank check upgrades it to `Paid`.
+    Manual,
+    Underpaid,
+    Cancelled,
+}
+
+impl PaymentState {
+    pub fn key(self) -> &'static str {
+        match self {
+            PaymentState::Pending => "payment.pending",
+            PaymentState::Paid => "payment.paid",
+            PaymentState::Manual => "payment.manual",
+            PaymentState::Underpaid => "payment.underpaid",
+            PaymentState::Cancelled => "payment.cancelled",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EetState {
+    Pending,
+    Sending,
+    Ok,
+    Error,
+    /// EET switched off in the settings when the receipt was created.
+    Off,
+    /// Cancelled receipt – nothing to report.
+    NotNeeded,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Receipt {
+    /// Receipt number, also the variable symbol (`YYMMDD` + daily sequence).
+    pub no: String,
+    /// Hellers.
+    pub amount: i64,
+    pub method: Method,
+    pub created_at: DateTime<Utc>,
+    pub payment: PaymentState,
+    /// Hellers confirmed by the bank (cash: the amount).
+    #[serde(default)]
+    pub received: i64,
+    #[serde(default)]
+    pub tip: i64,
+    #[serde(default)]
+    pub transaction_ids: Vec<String>,
+    pub eet: EetState,
+    #[serde(default)]
+    pub pok: Option<String>,
+    #[serde(default)]
+    pub eet_test: bool,
+    #[serde(default)]
+    pub eet_error: Option<String>,
+    /// At least one send was attempted – later sends use `prvni_zaslani=false`.
+    #[serde(default)]
+    pub eet_attempted: bool,
+    /// When a bank payment was registered as this receipt (it may be days after `created_at`,
+    /// which is when the money arrived).
+    #[serde(default)]
+    pub registered_at: Option<DateTime<Utc>>,
+    /// Who paid, from the bank statement (QR payments confirmed by the bank).
+    #[serde(default)]
+    pub payer_name: Option<String>,
+    #[serde(default)]
+    pub payer_account: Option<String>,
+}
+
+impl Receipt {
+    /// Registered later than the day of the payment.
+    pub fn registered_later(&self) -> Option<DateTime<Utc>> {
+        let tz = chrono_tz::Europe::Prague;
+        self.registered_at
+            .filter(|r| r.with_timezone(&tz).date_naive() != self.created_at.with_timezone(&tz).date_naive())
+    }
+}
+
+impl Receipt {
+    pub fn is_paid(&self) -> bool {
+        matches!(self.payment, PaymentState::Paid | PaymentState::Manual)
+    }
+
+    /// QR receipt whose money the bank has not fully confirmed yet.
+    pub fn awaits_bank(&self) -> bool {
+        self.method == Method::Qr
+            && matches!(self.payment, PaymentState::Pending | PaymentState::Manual | PaymentState::Underpaid)
+    }
+
+    /// Text key for the payment state; cash is "paid in cash", not "confirmed by bank".
+    pub fn payment_key(&self) -> &'static str {
+        if self.method == Method::Cash && self.payment == PaymentState::Paid {
+            "payment.cash"
+        } else {
+            self.payment.key()
+        }
+    }
+
+    pub fn can_resend(&self) -> bool {
+        self.is_paid() && matches!(self.eet, EetState::Error | EetState::Pending)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub language: String,
+    pub eet_enabled: bool,
+    pub eic: String,
+    pub unit_id: u32,
+    pub register_id: String,
+    pub production: bool,
+    /// `prefix-number/bank` or IBAN.
+    pub account: String,
+    pub recipient: String,
+    /// Certificate expiry as stored in it (`YYMMDDhhmmssZ`).
+    pub cert_not_after: Option<String>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            language: "cs".into(),
+            eet_enabled: true,
+            eic: String::new(),
+            unit_id: 11,
+            register_id: "qrkasa-1".into(),
+            production: false,
+            account: String::new(),
+            recipient: String::new(),
+            cert_not_after: None,
+        }
+    }
+}

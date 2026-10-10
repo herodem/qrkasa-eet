@@ -1,0 +1,275 @@
+// Main screen: amount keypad, payment buttons and today's receipts.
+// Wide windows (≥ 800 px) show the keypad and the list side by side.
+
+import { ListView } from "std-widgets.slint";
+import { Api, Tr, ReceiptRow } from "api.slint";
+import { Theme } from "theme.slint";
+import { AppButton, ButtonKind, BusyBar, EetBadge, IconButton, KeyButton, TopBar } from "widgets.slint";
+
+component Key inherits KeyButton {
+    clicked => {
+        Api.key(self.label);
+    }
+}
+
+component Register inherits VerticalLayout {
+    padding: 16px;
+    spacing: 12px;
+
+    Text {
+        text: Api.amount-text;
+        font-size: 48px;
+        font-weight: 600;
+        color: Theme.on-surface;
+        horizontal-alignment: right;
+        overflow: elide;
+    }
+
+    GridLayout {
+        spacing: 8px;
+        vertical-stretch: 1;
+        Row {
+            Key { label: "1"; }
+            Key { label: "2"; }
+            Key { label: "3"; }
+        }
+        Row {
+            Key { label: "4"; }
+            Key { label: "5"; }
+            Key { label: "6"; }
+        }
+        Row {
+            Key { label: "7"; }
+            Key { label: "8"; }
+            Key { label: "9"; }
+        }
+        Row {
+            Key {
+                label: "C";
+                secondary: true;
+            }
+            Key { label: "0"; }
+            KeyButton {
+                label: "⌫";
+                icon: @image-url("icons/backspace.svg");
+                secondary: true;
+                clicked => {
+                    Api.key("BS");
+                }
+            }
+        }
+    }
+
+    HorizontalLayout {
+        spacing: 12px;
+        AppButton {
+            horizontal-stretch: 3;
+            height: 64px;
+            font-size: 18px;
+            icon: @image-url("icons/qr.svg");
+            text: Tr.t("home.qr");
+            clicked => {
+                Api.pay-qr();
+            }
+        }
+        AppButton {
+            horizontal-stretch: 2;
+            height: 64px;
+            font-size: 18px;
+            kind: ButtonKind.outlined;
+            icon: @image-url("icons/cash.svg");
+            text: Tr.t("home.cash");
+            clicked => {
+                Api.pay-cash();
+            }
+        }
+    }
+}
+
+// One row of the receipt list: a receipt, a day header or the end-of-list note.
+component ReceiptTile inherits Rectangle {
+    in property <ReceiptRow> item;
+
+    height: root.item.kind == 0 ? 68px : root.item.kind == 1 ? 48px : 72px;
+    background: root.item.kind == 0 && ta.pressed ? Theme.surface-high
+        : root.item.kind == 0 && ta.has-hover ? Theme.hover
+        : root.item.kind == 1 ? Theme.background
+        : transparent;
+
+    ta := TouchArea {
+        width: 100%;
+        height: 100%;
+        enabled: root.item.kind == 0;
+        mouse-cursor: root.item.kind == 0 ? MouseCursor.pointer : MouseCursor.default;
+        clicked => {
+            Api.open-receipt(root.item.no);
+        }
+    }
+
+    // ---------------------------------------------------------------- receipt
+    if root.item.kind == 0: HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 16px;
+
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 0;
+            Rectangle {
+                width: 40px;
+                height: 40px;
+                border-radius: 20px;
+                background: root.item.cancelled ? Theme.surface-high : Theme.primary-container;
+                Image {
+                    source: root.item.qr ? @image-url("icons/qr.svg") : @image-url("icons/cash.svg");
+                    colorize: Theme.on-primary-container;
+                    width: 22px;
+                    height: 22px;
+                    x: 9px;
+                    y: 9px;
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            horizontal-stretch: 1;
+            Text {
+                text: root.item.amount;
+                font-size: 16px;
+                font-weight: 600;
+                color: root.item.cancelled ? Theme.outline : Theme.on-surface;
+                overflow: elide;
+            }
+            Text {
+                text: root.item.subtitle;
+                font-size: 13px;
+                color: Theme.on-surface-variant;
+                overflow: elide;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 0;
+            EetBadge {
+                eet-state: root.item.eet;
+            }
+        }
+    }
+    if root.item.kind == 0: Rectangle {
+        x: 72px;
+        y: root.height - 1px;
+        width: root.width - 72px;
+        height: 1px;
+        background: Theme.divider;
+    }
+
+    // ---------------------------------------------------------------- day header
+    if root.item.kind == 1: HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-top: 14px;
+        padding-bottom: 4px;
+        spacing: 8px;
+        Text {
+            text: root.item.amount;
+            font-size: 15px;
+            font-weight: 700;
+            color: Theme.primary;
+            vertical-alignment: center;
+            horizontal-stretch: 0;
+        }
+        Text {
+            text: root.item.subtitle;
+            font-size: 13px;
+            color: Theme.on-surface-variant;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+    }
+
+    // ---------------------------------------------------------------- end of the list
+    if root.item.kind == 2: Text {
+        width: 100%;
+        height: 100%;
+        text: root.item.amount;
+        font-size: 13px;
+        color: Theme.outline;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+// All receipts, newest first, grouped by the day of payment.
+component TodayList inherits VerticalLayout {
+    ListView {
+        vertical-stretch: 1;
+        mouse-drag-pan-enabled: Api.touch;
+        for receipt in Api.today: ReceiptTile {
+            item: receipt;
+        }
+    }
+}
+
+export component HomePage inherits Rectangle {
+    background: Theme.background;
+
+    VerticalLayout {
+        TopBar {
+            // desktop shows the name in the window title bar; phones have no title bar
+            title: Api.touch ? Tr.t("app.title") : "";
+            if Api.has-bank: IconButton {
+                icon: @image-url("icons/bank.svg");
+                label: Tr.t("incoming.title");
+                clicked => {
+                    Api.open-incoming();
+                }
+            }
+            if Api.has-bank: IconButton {
+                icon: @image-url("icons/sync.svg");
+                label: Tr.t("home.check_payments");
+                enabled: !Api.busy;
+                clicked => {
+                    Api.check-all();
+                }
+            }
+            IconButton {
+                icon: @image-url("icons/settings.svg");
+                label: Tr.t("settings.title");
+                clicked => {
+                    Api.open-settings();
+                }
+            }
+        }
+        BusyBar {
+            running: Api.busy;
+        }
+
+        if root.width >= 800px: HorizontalLayout {
+            vertical-stretch: 1;
+            Register {
+                width: 420px;
+            }
+            Rectangle {
+                width: 1px;
+                background: Theme.divider;
+            }
+            TodayList { }
+        }
+        if root.width < 800px: VerticalLayout {
+            vertical-stretch: 1;
+            Register {
+                vertical-stretch: 3;
+            }
+            Rectangle {
+                height: 1px;
+                background: Theme.divider;
+            }
+            TodayList {
+                vertical-stretch: 2;
+            }
+        }
+    }
+}
