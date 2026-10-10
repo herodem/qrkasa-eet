@@ -54,7 +54,7 @@ on iOS). Try another one with e.g. `set SLINT_STYLE=material` before building.
    the app; the APK is in `target\release\apk\qrkasa-eet.apk`.
 
 Certificate on Android: connect the phone to the PC and copy the `.p12` file into
-`Android/data/cz.qrkasa.slint/files/`, then *Settings → Load certificate*.
+`Android/data/cz.qrkasaeet.app/files/`, then *Settings → Load certificate*.
 
 ## iOS (needs a Mac, or a cloud Mac such as Codemagic)
 

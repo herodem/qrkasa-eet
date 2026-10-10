@@ -64,7 +64,7 @@ slint-build = "1.18"
 # ---------------------------------------------------------------- Android (cargo-apk)
 
 [package.metadata.android]
-package = "cz.qrkasa.slint"
+package = "cz.qrkasaeet.app"
 apk_name = "qrkasa-eet"
 build_targets = ["aarch64-linux-android"]
 
