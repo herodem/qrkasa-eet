@@ -24,7 +24,15 @@ pub fn run() {
 
 fn run_with(dirs: Dirs) {
     let ui = AppWindow::new().expect("cannot create the main window");
-    let _ctrl = controller::Ctrl::start(&ui, Store::open(dirs));
+    let store = Store::open(dirs);
+    // Android: started by "Open with" on a .p12 file → ask for its password right away
+    #[cfg(target_os = "android")]
+    let opened = store.take_opened_file();
+    let ctrl = controller::Ctrl::start(&ui, store);
+    #[cfg(target_os = "android")]
+    if let Some((bytes, name)) = opened {
+        ctrl.ask_cert_password(bytes, name);
+    }
     // The native window is created only after the event loop starts – poll briefly until it
     // exists and has its size, then center it once.
     #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
@@ -48,6 +56,7 @@ fn run_with(dirs: Dirs) {
         timer
     };
     ui.run().expect("UI event loop failed");
+    drop(ctrl);
 }
 
 /// Desktop: put the window in the middle of the screen it opened on. `false` while the

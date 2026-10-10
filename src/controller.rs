@@ -1249,17 +1249,21 @@ impl Ctrl {
     /// Desktop: file dialog. Phone: first `.p12` in the app's folder.
     fn import_cert(&self) {
         match self.pick_cert_file() {
-            Ok(Some((bytes, name))) => {
-                let subtitle = self.tf("settings.cert_file", &[("name", &name)]);
-                self.s.borrow_mut().pending_p12 = Some((bytes, name));
-                if let Some(ui) = self.ui() {
-                    let api = ui.global::<Api>();
-                    api.set_password_subtitle(subtitle.into());
-                    api.set_password_visible(true);
-                }
-            }
+            Ok(Some((bytes, name))) => self.ask_cert_password(bytes, name),
             Ok(None) => {}
             Err(msg) => self.toast(&msg),
+        }
+    }
+
+    /// A certificate file is at hand (picked, or the app was opened with it): ask for its
+    /// password; `password_entered` then decodes and stores it.
+    pub fn ask_cert_password(&self, bytes: Vec<u8>, name: String) {
+        let subtitle = self.tf("settings.cert_file", &[("name", &name)]);
+        self.s.borrow_mut().pending_p12 = Some((bytes, name));
+        if let Some(ui) = self.ui() {
+            let api = ui.global::<Api>();
+            api.set_password_subtitle(subtitle.into());
+            api.set_password_visible(true);
         }
     }
 
@@ -1596,10 +1600,13 @@ impl Ctrl {
             .into(),
         );
         api.set_has_bank(s.bank.is_some());
-        let hint = match self.store.import_dir() {
+        let mut hint = match self.store.import_dir() {
             Some(dir) => i18n::tf(&lang, "settings.cert_folder", &[("path", &dir.display().to_string())]),
             None => String::new(),
         };
+        if cfg!(target_os = "android") {
+            hint = format!("{}\n\n{hint}", i18n::t(&lang, "settings.cert_open_with"));
+        }
         api.set_import_hint(hint.into());
     }
 

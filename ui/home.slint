@@ -1,7 +1,7 @@
 // Main screen: amount keypad, payment buttons and today's receipts.
 // Wide windows (≥ 800 px) show the keypad and the list side by side.
 
-import { ListView } from "std-widgets.slint";
+import { ListView, ScrollView } from "std-widgets.slint";
 import { Api, Tr, ReceiptRow } from "api.slint";
 import { Theme } from "theme.slint";
 import { AppButton, ButtonKind, BusyBar, EetBadge, IconButton, KeyButton, TopBar } from "widgets.slint";
@@ -258,17 +258,22 @@ export component HomePage inherits Rectangle {
             }
             TodayList { }
         }
-        if root.width < 800px: VerticalLayout {
+        // narrow (phone): keypad and receipts scroll as one – scrolling down moves the
+        // keypad out of view, scrolling back up brings it back
+        if root.width < 800px: ScrollView {
             vertical-stretch: 1;
-            Register {
-                vertical-stretch: 3;
-            }
-            Rectangle {
-                height: 1px;
-                background: Theme.divider;
-            }
-            TodayList {
-                vertical-stretch: 2;
+            mouse-drag-pan-enabled: Api.touch;
+            VerticalLayout {
+                Register {
+                    height: max(380px, (root.height - 60px) * 0.68);
+                }
+                Rectangle {
+                    height: 1px;
+                    background: Theme.divider;
+                }
+                for receipt in Api.today: ReceiptTile {
+                    item: receipt;
+                }
             }
         }
     }

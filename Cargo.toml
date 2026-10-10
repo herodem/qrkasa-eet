@@ -63,6 +63,8 @@ slint-build = "1.18"
 [package.metadata.android]
 package = "cz.qrkasaeet.app"
 apk_name = "qrkasa-eet"
+# launcher icon (adaptive icon + PNGs for older launchers)
+resources = "android/res"
 build_targets = ["aarch64-linux-android"]
 
 [package.metadata.android.sdk]
@@ -74,3 +76,32 @@ name = "android.permission.INTERNET"
 
 [package.metadata.android.application]
 label = "QR Kasa EET"
+icon = "@mipmap/ic_launcher"
+
+# one running instance; a .p12 opened while the app runs only brings it to the front
+[package.metadata.android.application.activity]
+launch_mode = "singleTask"
+exported = true
+
+# start from the launcher (must be listed again once any intent filter is given)
+[[package.metadata.android.application.activity.intent_filter]]
+actions = ["android.intent.action.MAIN"]
+categories = ["android.intent.category.LAUNCHER"]
+
+# "Open with QR Kasa EET" for certificate files
+[[package.metadata.android.application.activity.intent_filter]]
+actions = ["android.intent.action.VIEW"]
+categories = ["android.intent.category.DEFAULT"]
+
+[[package.metadata.android.application.activity.intent_filter.data]]
+scheme = "content"
+mime_type = "application/x-pkcs12"
+
+[[package.metadata.android.application.activity.intent_filter.data]]
+scheme = "content"
+mime_type = "application/pkcs12"
+
+# many apps (Gmail, file managers) send .p12 as a generic binary file
+[[package.metadata.android.application.activity.intent_filter.data]]
+scheme = "content"
+mime_type = "application/octet-stream"
