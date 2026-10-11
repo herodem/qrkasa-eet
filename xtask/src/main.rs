@@ -75,6 +75,7 @@ fn build(platform: &str, debug: bool) {
             copy_to_dist(&root().join("target").join(profile).join(&exe), &format!("{APP}-{platform}{}", env::consts::EXE_SUFFIX));
         }
         "android" => {
+            rust_targets(&["aarch64-linux-android"]);
             if debug {
                 gradle(&["assembleDebug"]);
                 copy_to_dist(&android().join("app/build/outputs/apk/debug/app-debug.apk"), &format!("{APP}-debug.apk"));
@@ -89,6 +90,7 @@ fn build(platform: &str, debug: bool) {
                 eprintln!("iOS builds only on a Mac; use GitHub Actions (macos runner)");
                 exit(1);
             }
+            rust_targets(&["aarch64-apple-ios", "aarch64-apple-ios-sim"]);
             run(&mut Command::new("xcodegen"), &root());
             let config = if debug { "Debug" } else { "Release" };
             run(
@@ -105,6 +107,13 @@ fn build(platform: &str, debug: bool) {
         }
         _ => usage(),
     }
+}
+
+/// Installs the Rust targets a platform needs; a no-op when already present.
+fn rust_targets(targets: &[&str]) {
+    let mut cmd = Command::new("rustup");
+    cmd.args(["target", "add"]).args(targets);
+    run(&mut cmd, &root());
 }
 
 /// Runs Gradle in android/: the wrapper if present, else `gradle` from PATH.
