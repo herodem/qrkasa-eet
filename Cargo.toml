@@ -1,6 +1,8 @@
-# No [workspace] here on purpose: cargo-apk (Android build) refuses a package that is also
-# a workspace root. The core crate is a plain path dependency; test it with
-# `cargo test -p qrkasa-core`.
+# Build for any platform with `cargo xtask build <windows|linux|android|ios|all>` (see xtask/).
+# Android packaging lives in android/ (Gradle), iOS in project.yml (XcodeGen).
+[workspace]
+resolver = "2"
+members = [".", "crates/qrkasa-core", "xtask"]
 
 [package]
 name = "qrkasa-eet"
@@ -11,8 +13,9 @@ license = "MIT"
 rust-version = "1.85"
 build = "build.rs"
 
-# The library holds the whole app. Android loads it as a shared library (cdylib) and calls
-# `android_main`; desktop and iOS use the small binary in src/main.rs.
+# The library holds the whole app. Android loads it as a shared library (cdylib,
+# libqrkasa_app.so) from MainActivity and calls `android_main`; desktop and iOS use the
+# small binary in src/main.rs.
 [lib]
 name = "qrkasa_app"
 crate-type = ["rlib", "cdylib"]
@@ -38,7 +41,7 @@ ndk-context = "0.1"
 android_logger = "0.14"
 log = "0.4"
 
-# Native file dialog on desktop. Phones import the certificate from the app's folder.
+# Native file dialog on desktop (Android: MainActivity, iOS: the app's Files folder).
 [target.'cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))'.dependencies]
 rfd = "0.15"
 # access to the native window, to center it on the screen at start
@@ -57,51 +60,3 @@ keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
 
 [build-dependencies]
 slint-build = "1.18"
-
-# ---------------------------------------------------------------- Android (cargo-apk)
-
-[package.metadata.android]
-package = "cz.qrkasaeet.app"
-apk_name = "qrkasa-eet"
-# launcher icon (adaptive icon + PNGs for older launchers)
-resources = "android/res"
-build_targets = ["aarch64-linux-android"]
-
-[package.metadata.android.sdk]
-min_sdk_version = 26
-target_sdk_version = 34
-
-[[package.metadata.android.uses_permission]]
-name = "android.permission.INTERNET"
-
-[package.metadata.android.application]
-label = "QR Kasa EET"
-icon = "@mipmap/ic_launcher"
-
-# one running instance; a .p12 opened while the app runs only brings it to the front
-[package.metadata.android.application.activity]
-launch_mode = "singleTask"
-exported = true
-
-# start from the launcher (must be listed again once any intent filter is given)
-[[package.metadata.android.application.activity.intent_filter]]
-actions = ["android.intent.action.MAIN"]
-categories = ["android.intent.category.LAUNCHER"]
-
-# "Open with QR Kasa EET" for certificate files
-[[package.metadata.android.application.activity.intent_filter]]
-actions = ["android.intent.action.VIEW"]
-categories = ["android.intent.category.DEFAULT"]
-
-[[package.metadata.android.application.activity.intent_filter.data]]
-scheme = "content"
-mime_type = "application/x-pkcs12"
-
-[[package.metadata.android.application.activity.intent_filter.data]]
-scheme = "content"
-mime_type = "application/pkcs12"
-
-# many apps (Gmail, file managers) send .p12 as a generic binary file
-[[package.metadata.android.application.activity.intent_filter.data]]
-scheme = "content"
-mime_type = "application/octet-stream"

@@ -40,7 +40,7 @@ thread_local! {
 }
 
 /// Runs `f` with the controller (UI thread only).
-fn with_ctrl(f: impl FnOnce(&Rc<Ctrl>)) {
+pub(crate) fn with_ctrl(f: impl FnOnce(&Rc<Ctrl>)) {
     let ctrl = CTRL.with(|c| c.borrow().clone());
     if let Some(c) = ctrl {
         f(&c);
@@ -384,7 +384,7 @@ impl Ctrl {
         self.store.save_settings(&self.s.borrow().settings);
     }
 
-    fn toast(&self, text: &str) {
+    pub fn toast(&self, text: &str) {
         if text.is_empty() {
             return;
         }
@@ -1280,7 +1280,16 @@ impl Ctrl {
         std::fs::read(&path).map(|b| Some((b, name))).map_err(|e| format!("{}: {e}", path.display()))
     }
 
-    #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
+    /// Android: system file picker in MainActivity; the file arrives later through
+    /// `android::drain` → `ask_cert_password`.
+    #[cfg(target_os = "android")]
+    fn pick_cert_file(&self) -> Result<Option<(Vec<u8>, String)>, String> {
+        crate::android::pick_file()?;
+        Ok(None)
+    }
+
+    /// iOS: the first `.p12` in the app's Documents folder (Files app).
+    #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos", target_os = "android")))]
     fn pick_cert_file(&self) -> Result<Option<(Vec<u8>, String)>, String> {
         let folder = self.store.import_dir().map(|d| d.display().to_string()).unwrap_or_default();
         let Some(path) = self.store.find_import_file() else {
@@ -1605,7 +1614,8 @@ impl Ctrl {
             None => String::new(),
         };
         if cfg!(target_os = "android") {
-            hint = format!("{}\n\n{hint}", i18n::t(&lang, "settings.cert_open_with"));
+            // the button opens the system picker; no folder to copy into
+            hint = i18n::t(&lang, "settings.cert_open_with");
         }
         api.set_import_hint(hint.into());
     }

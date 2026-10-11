@@ -4,10 +4,12 @@
 //! combo boxes) look at home: Fluent on Windows/Linux, Material on Android, Cupertino on
 //! iOS/macOS. Override with the `SLINT_STYLE` environment variable, e.g. `SLINT_STYLE=material`.
 
+use std::env;
+
 fn main() {
-    let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let mut config = slint_build::CompilerConfiguration::new();
-    if std::env::var_os("SLINT_STYLE").is_none() {
+    if env::var_os("SLINT_STYLE").is_none() {
         let style = match target_os.as_str() {
             "android" => "material",
             "ios" | "macos" => "cupertino",

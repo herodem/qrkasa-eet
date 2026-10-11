@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <application
+        android:label="QR Kasa EET"
+        android:icon="@mipmap/ic_launcher"
+        android:allowBackup="false">
+
+        <!-- NativeActivity subclass: starts the Rust library (android_main) and adds what
+             only an activity can do – file picker results, files opened with the app. -->
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|density|uiMode"
+            android:windowSoftInputMode="adjustResize">
+
+            <!-- the Rust library to load: libqrkasa_app.so -->
+            <meta-data android:name="android.app.lib_name" android:value="qrkasa_app" />
+
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+
+            <!-- "Open with QR Kasa EET" for certificate files (.p12 / .pfx) -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:mimeType="application/x-pkcs12" />
+                <data android:mimeType="application/pkcs12" />
+                <!-- many apps (Gmail, file managers) send .p12 as a generic binary file -->
+                <data android:mimeType="application/octet-stream" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

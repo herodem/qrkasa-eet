@@ -1,0 +1,116 @@
+# Builds QR Kasa EET for every platform on each push; the results are downloadable as
+# "artifacts" on the run's page (GitHub → Actions → the run → Artifacts).
+#
+# Optional repository secrets (Settings → Secrets and variables → Actions) for a signed
+# Android release (Google Play):
+#   ANDROID_KEYSTORE_BASE64    base64 of the .jks file (base64 -w0 qrkasa-eet-release.jks)
+#   ANDROID_KEYSTORE_PASSWORD  its password
+#   ANDROID_KEY_ALIAS          key alias (default qrkasa-eet)
+# Without them the Android release is signed with a throw-away debug key.
+
+name: build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  GRADLE_VERSION: "8.10.2"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev libdbus-1-dev
+      - run: cargo test --workspace
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo xtask build windows
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qrkasa-eet-windows
+          path: dist/*
+
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev libdbus-1-dev
+      - run: cargo xtask build linux
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qrkasa-eet-linux
+          path: dist/*
+
+  android:
+    runs-on: ubuntu-latest
+    env:
+      HAS_RELEASE_KEY: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: ${{ env.GRADLE_VERSION }}
+      - name: Tools
+        run: |
+          cargo install cargo-ndk --locked
+          # the runner image has the SDK and an NDK preinstalled
+          echo "ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_VERSION=$(basename "$ANDROID_NDK_LATEST_HOME")" >> "$GITHUB_ENV"
+      - name: Signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        if: env.HAS_RELEASE_KEY == 'true'
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          echo "QRKASA_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+          echo "QRKASA_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+          echo "QRKASA_KEY_ALIAS=${KEY_ALIAS:-qrkasa-eet}" >> "$GITHUB_ENV"
+      - run: cargo xtask build android
+        env:
+          QRKASA_VERSION_CODE: ${{ github.run_number }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qrkasa-eet-android
+          path: dist/*
+
+  ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios, aarch64-apple-ios-sim
+      - uses: Swatinem/rust-cache@v2
+      - run: brew install xcodegen
+      # unsigned simulator build: proves the iOS build works. Signed builds for TestFlight
+      # need an Apple developer certificate and profile (add when publishing).
+      - name: Build (simulator, unsigned)
+        run: |
+          chmod +x build_for_ios_with_cargo.bash
+          xcodegen
+          xcodebuild -project QRKasaEET.xcodeproj -scheme QRKasaEET -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath target/xcode \
+            CODE_SIGNING_ALLOWED=NO build

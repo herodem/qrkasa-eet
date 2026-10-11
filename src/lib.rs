@@ -9,6 +9,8 @@
 
 slint::include_modules!();
 
+#[cfg(target_os = "android")]
+mod android;
 mod controller;
 mod i18n;
 mod model;
@@ -24,15 +26,10 @@ pub fn run() {
 
 fn run_with(dirs: Dirs) {
     let ui = AppWindow::new().expect("cannot create the main window");
-    let store = Store::open(dirs);
-    // Android: started by "Open with" on a .p12 file → ask for its password right away
+    let ctrl = controller::Ctrl::start(&ui, Store::open(dirs));
+    // Android: a file that arrived before the UI existed (app started by "Open with")
     #[cfg(target_os = "android")]
-    let opened = store.take_opened_file();
-    let ctrl = controller::Ctrl::start(&ui, store);
-    #[cfg(target_os = "android")]
-    if let Some((bytes, name)) = opened {
-        ctrl.ask_cert_password(bytes, name);
-    }
+    android::drain();
     // The native window is created only after the event loop starts – poll briefly until it
     // exists and has its size, then center it once.
     #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]

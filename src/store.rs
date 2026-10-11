@@ -114,20 +114,6 @@ impl Store {
         let _ = fs::remove_file(self.path("certificate.p12"));
     }
 
-    /// Android: a file the app was opened with ("Open with QR Kasa EET" on a `.p12`),
-    /// taken once – as bytes and a display name.
-    #[cfg(target_os = "android")]
-    pub fn take_opened_file(&self) -> Option<(Vec<u8>, String)> {
-        match opened_file::take() {
-            Ok(file) => file,
-            Err(e) => {
-                eprintln!("cannot read the opened file: {e}");
-                log_android(&format!("cannot read the opened file: {e}"));
-                None
-            }
-        }
-    }
-
     /// Phone only: folder the user copies the `.p12` file into.
     pub fn import_dir(&self) -> Option<&Path> {
         self.dirs.import.as_deref()
@@ -361,7 +347,7 @@ mod keystore {
     const PURPOSES: i32 = 3;
 
     /// Runs `f` with a JNI environment of the app's Java VM; local references are freed afterwards.
-    pub(super) fn with_env<T>(f: impl FnOnce(&mut JNIEnv) -> jni::errors::Result<T>) -> Result<T, String> {
+    pub(crate) fn with_env<T>(f: impl FnOnce(&mut JNIEnv) -> jni::errors::Result<T>) -> Result<T, String> {
         let ctx = ndk_context::android_context();
         let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) }.map_err(|e| e.to_string())?;
         let mut env = vm.attach_current_thread().map_err(|e| e.to_string())?;
@@ -500,81 +486,6 @@ mod keystore {
     }
 }
 
+/// JNI access for other Android glue (src/android.rs).
 #[cfg(target_os = "android")]
-fn log_android(msg: &str) {
-    log::warn!("{msg}");
-}
-
-/// Android: reads the file from the VIEW intent the activity was started with
-/// (`content://…` from Files, Gmail, Drive, …) through the ContentResolver.
-#[cfg(target_os = "android")]
-mod opened_file {
-    use jni::objects::{JObject, JString, JValue};
-
-    /// Certificates are a few kB; refuse anything absurdly large.
-    const MAX_SIZE: usize = 1 << 20;
-
-    pub fn take() -> Result<Option<(Vec<u8>, String)>, String> {
-        super::keystore::with_env(|env| {
-            let ctx = ndk_context::android_context();
-            // the activity object; owned by the glue, not a local reference of ours
-            let activity = unsafe { JObject::from_raw(ctx.context().cast()) };
-            let intent = env.call_method(&activity, "getIntent", "()Landroid/content/Intent;", &[])?.l()?;
-            if intent.is_null() {
-                return Ok(None);
-            }
-            let action = env.call_method(&intent, "getAction", "()Ljava/lang/String;", &[])?.l()?;
-            if action.is_null() {
-                return Ok(None);
-            }
-            let action: String = env.get_string(&JString::from(action))?.into();
-            if action != "android.intent.action.VIEW" {
-                return Ok(None);
-            }
-            let uri = env.call_method(&intent, "getData", "()Landroid/net/Uri;", &[])?.l()?;
-            if uri.is_null() {
-                return Ok(None);
-            }
-            // handled – do not import it again when the activity is recreated
-            env.call_method(
-                &intent,
-                "setAction",
-                "(Ljava/lang/String;)Landroid/content/Intent;",
-                &[JValue::Object(&JObject::null())],
-            )?;
-
-            let name_obj = env.call_method(&uri, "getLastPathSegment", "()Ljava/lang/String;", &[])?.l()?;
-            let name: String = if name_obj.is_null() {
-                "certificate.p12".into()
-            } else {
-                let full: String = env.get_string(&JString::from(name_obj))?.into();
-                // content URIs often look like "primary:Download/cert.p12" – keep the file name
-                full.rsplit(['/', ':']).next().unwrap_or(&full).to_string()
-            };
-
-            let resolver =
-                env.call_method(&activity, "getContentResolver", "()Landroid/content/ContentResolver;", &[])?.l()?;
-            let stream = env
-                .call_method(&resolver, "openInputStream", "(Landroid/net/Uri;)Ljava/io/InputStream;", &[(&uri).into()])?
-                .l()?;
-            let buf = env.new_byte_array(8192)?;
-            let mut data = Vec::new();
-            loop {
-                let n = env.call_method(&stream, "read", "([B)I", &[(&buf).into()])?.i()?;
-                if n < 0 {
-                    break;
-                }
-                let chunk = env.convert_byte_array(&buf)?;
-                data.extend_from_slice(&chunk[..n as usize]);
-                if data.len() > MAX_SIZE {
-                    break;
-                }
-            }
-            env.call_method(&stream, "close", "()V", &[])?;
-            if data.len() > MAX_SIZE {
-                return Ok(None);
-            }
-            Ok(Some((data, name)))
-        })
-    }
-}
+pub(crate) use keystore::with_env as with_jni;

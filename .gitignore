@@ -10,3 +10,15 @@ certs/
 # generated on the Mac by xcodegen
 *.xcodeproj
 Info.plist
+
+# Android / Gradle build output and local settings
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+# signing keys
+*.jks
+*.keystore
+
+# xtask output
+/dist

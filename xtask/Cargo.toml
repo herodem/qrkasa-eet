@@ -1,0 +1,6 @@
+[package]
+name = "xtask"
+description = "Build helper: cargo xtask build <platform>"
+version = "0.1.0"
+edition = "2021"
+publish = false

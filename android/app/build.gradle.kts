@@ -1,0 +1,94 @@
+// QR Kasa EET – Android app module.
+//
+// The whole app is Rust (logic + Slint UI) compiled by cargo-ndk into libqrkasa_app.so,
+// which is packed next to the small Java MainActivity. Release signing reads environment
+// variables so no secret is ever stored in the repository:
+//   QRKASA_KEYSTORE, QRKASA_KEYSTORE_PASSWORD, QRKASA_KEY_ALIAS (default "qrkasa-eet"),
+//   QRKASA_KEY_PASSWORD (default = keystore password)
+
+plugins {
+    id("com.android.application")
+}
+
+val rustRoot = rootProject.projectDir.parentFile
+val jniLibsDir = layout.buildDirectory.dir("rustJniLibs")
+
+android {
+    namespace = "cz.qrkasaeet.app"
+    compileSdk = 34
+    // the NDK that cargo-ndk uses too: ANDROID_NDK_VERSION, else the folder name of
+    // ANDROID_NDK_ROOT / ANDROID_NDK_HOME (…/ndk/27.2.12479018)
+    ndkVersion = System.getenv("ANDROID_NDK_VERSION")
+        ?: (System.getenv("ANDROID_NDK_ROOT") ?: System.getenv("ANDROID_NDK_HOME"))?.let { File(it).name }
+        ?: "27.2.12479018"
+
+    defaultConfig {
+        applicationId = "cz.qrkasaeet.app"
+        minSdk = 26
+        targetSdk = 34
+        versionCode = providers.environmentVariable("QRKASA_VERSION_CODE").getOrElse("1").toInt()
+        versionName = "0.1.0"
+        ndk {
+            abiFilters += listOf("arm64-v8a")
+        }
+    }
+
+    signingConfigs {
+        create("release") {
+            val keystore = System.getenv("QRKASA_KEYSTORE")
+            if (keystore != null) {
+                storeFile = file(keystore)
+                storePassword = System.getenv("QRKASA_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("QRKASA_KEY_ALIAS") ?: "qrkasa-eet"
+                keyPassword = System.getenv("QRKASA_KEY_PASSWORD") ?: System.getenv("QRKASA_KEYSTORE_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        getByName("release") {
+            isMinifyEnabled = false
+            // without a release key the release build is signed with the debug key
+            signingConfig = if (System.getenv("QRKASA_KEYSTORE") != null)
+                signingConfigs.getByName("release") else signingConfigs.getByName("debug")
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    sourceSets {
+        getByName("main") {
+            jniLibs.srcDir(jniLibsDir)
+        }
+    }
+}
+
+// ---------------------------------------------------------------- Rust → libqrkasa_app.so
+
+fun registerCargoTask(name: String, release: Boolean) = tasks.register<Exec>(name) {
+    group = "rust"
+    description = "Builds the Rust library for Android with cargo-ndk"
+    workingDir = rustRoot
+    val args = mutableListOf(
+        "cargo", "ndk",
+        "--target", "arm64-v8a",
+        "--platform", "26",
+        "--output-dir", jniLibsDir.get().asFile.absolutePath,
+        "build", "--lib",
+    )
+    if (release) args += "--release"
+    commandLine(args)
+}
+
+val cargoDebug = registerCargoTask("cargoBuildDebug", release = false)
+val cargoRelease = registerCargoTask("cargoBuildRelease", release = true)
+
+tasks.configureEach {
+    when (name) {
+        "mergeDebugJniLibFolders" -> dependsOn(cargoDebug)
+        "mergeReleaseJniLibFolders" -> dependsOn(cargoRelease)
+    }
+}
