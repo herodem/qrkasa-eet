@@ -10,10 +10,18 @@
 
 name: build
 
+# Every push runs only the quick tests. The platform builds run when asked for:
+#   - "Run workflow" button (Actions → build), or `gh workflow run build`
+#   - a version tag:          git tag v0.2.0 && git push --tags
+#   - "[build]" in the commit message
 on:
   push:
-  pull_request:
   workflow_dispatch:
+
+# A newer push to the same branch cancels the run still in progress.
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
@@ -30,6 +38,7 @@ jobs:
       - run: cargo test --workspace
 
   windows:
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/') || contains(github.event.head_commit.message, '[build]')
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -42,6 +51,7 @@ jobs:
           path: dist/*
 
   linux:
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/') || contains(github.event.head_commit.message, '[build]')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -55,6 +65,7 @@ jobs:
           path: dist/*
 
   android:
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/') || contains(github.event.head_commit.message, '[build]')
     runs-on: ubuntu-latest
     env:
       HAS_RELEASE_KEY: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
@@ -97,6 +108,7 @@ jobs:
           path: dist/*
 
   ios:
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/') || contains(github.event.head_commit.message, '[build]')
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -113,4 +125,4 @@ jobs:
           xcodegen
           xcodebuild -project QRKasaEET.xcodeproj -scheme QRKasaEET -configuration Debug \
             -destination 'generic/platform=iOS Simulator' -derivedDataPath target/xcode \
-            CODE_SIGNING_ALLOWED=NO build
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO build
