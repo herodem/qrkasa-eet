@@ -265,6 +265,34 @@ export component SettingsPage inherits Rectangle {
                         }
                     }
 
+                    // ---------------------------------------------- backup
+                    SectionTitle {
+                        text: Tr.t("settings.backup");
+                    }
+                    Text {
+                        text: Tr.t("settings.backup_hint");
+                        font-size: 13px;
+                        color: Theme.on-surface-variant;
+                        wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        AppButton {
+                            kind: ButtonKind.outlined;
+                            text: Tr.t("settings.backup_export");
+                            clicked => {
+                                Api.backup-export();
+                            }
+                        }
+                        AppButton {
+                            kind: ButtonKind.outlined;
+                            text: Tr.t("settings.backup_import");
+                            clicked => {
+                                Api.backup-import();
+                            }
+                        }
+                    }
+
                     Rectangle {
                         height: 8px;
                     }

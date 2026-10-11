@@ -252,7 +252,12 @@ pub struct Ctrl {
 
 impl Ctrl {
     pub fn start(ui: &AppWindow, store: Store) -> Rc<Ctrl> {
-        let settings = store.load_settings();
+        let mut settings = store.load_settings();
+        if settings.register_id.trim().is_empty() {
+            // first start on this device: a register ID of its own
+            settings.register_id = crate::device::new_register_id();
+            store.save_settings(&settings);
+        }
         let receipts = store.load_receipts();
         let ignored = store.load_ignored();
 
@@ -319,6 +324,10 @@ impl Ctrl {
         api.on_cash_cancelled(move || c.cash_cancelled());
         let c = self.clone();
         api.on_detail_refund(move || c.detail_refund());
+        let c = self.clone();
+        api.on_backup_export(move || c.backup_export());
+        let c = self.clone();
+        api.on_backup_import(move || c.backup_import());
         let c = self.clone();
         api.on_check_all(move || c.check_payments(None, CheckFor::All));
         let c = self.clone();
@@ -494,6 +503,7 @@ impl Ctrl {
                 payer_account: None,
                 refund_of: None,
                 refunded_by: None,
+                register_id: Some(s.settings.register_id.clone()),
             });
             no
         };
@@ -960,6 +970,12 @@ impl Ctrl {
                 None => Next::Skip,
                 Some(r) if !eet_enabled || matches!(r.eet, EetState::Ok | EetState::NotNeeded) => Next::Skip,
                 Some(r) if r.eet == EetState::Sending => Next::InFlight,
+                Some(r) if cfg.unit_id == 0 => {
+                    let msg = i18n::t(&lang, "settings.unit_missing");
+                    r.eet = EetState::Error;
+                    r.eet_error = Some(msg.clone());
+                    Next::Fail(msg)
+                }
                 Some(r) => match cert {
                     None => {
                         let msg = i18n::t(&lang, "settings.cert_none");
@@ -968,6 +984,11 @@ impl Ctrl {
                         Next::Fail(msg)
                     }
                     Some(cert) => {
+                        // a receipt is reported under the register that issued it
+                        let cfg = RegisterConfig {
+                            register_id: r.register_id.clone().unwrap_or_else(|| cfg.register_id.clone()),
+                            ..cfg.clone()
+                        };
                         r.eet = EetState::Sending;
                         let sale = Sale { receipt_no: r.no.clone(), time: r.created_at, total: Amount(r.amount) };
                         let opts = SendOptions { first_attempt: !r.eet_attempted, verify_only: false };
@@ -1128,6 +1149,7 @@ impl Ctrl {
                 payer_account: orig.payer_account.clone(),
                 refund_of: Some(orig.no.clone()),
                 refunded_by: None,
+                register_id: Some(s.settings.register_id.clone()),
             });
             if let Some(r) = s.receipt_mut(&orig.no) {
                 r.refunded_by = Some(no.clone());
@@ -1239,7 +1261,7 @@ impl Ctrl {
             api.set_language_index(idx as i32);
             api.set_eet_enabled(st.eet_enabled);
             api.set_production(st.production);
-            api.set_unit_id(st.unit_id.to_string().into());
+            api.set_unit_id(if st.unit_id == 0 { String::new() } else { st.unit_id.to_string() }.into());
             api.set_register_id(st.register_id.as_str().into());
             api.set_account(st.account.as_str().into());
             api.set_recipient(st.recipient.as_str().into());
@@ -1273,17 +1295,25 @@ impl Ctrl {
         {
             let mut s = self.s.borrow_mut();
             let st = &mut s.settings;
-            if let Ok(unit) = api.get_unit_id().trim().parse::<u32>() {
+            let unit = api.get_unit_id().trim().to_string();
+            if unit.is_empty() {
+                st.unit_id = 0;
+            } else if let Ok(unit) = unit.parse::<u32>() {
                 st.unit_id = unit;
             }
             let register = api.get_register_id().trim().to_string();
-            st.register_id = if register.is_empty() { "qrkasa-eet-1".into() } else { register };
+            st.register_id = if register.is_empty() { crate::device::new_register_id() } else { register };
             st.account = account;
             st.recipient = api.get_recipient().trim().to_string();
             st.eet_enabled = api.get_eet_enabled();
             st.production = api.get_production();
         }
-        api.set_unit_id(self.s.borrow().settings.unit_id.to_string().into());
+        {
+            let s = self.s.borrow();
+            let st = &s.settings;
+            api.set_unit_id(if st.unit_id == 0 { String::new() } else { st.unit_id.to_string() }.into());
+            api.set_register_id(st.register_id.as_str().into());
+        }
         self.save_settings_file();
 
         let token = api.get_fio_token().trim().to_string();
@@ -1358,7 +1388,7 @@ impl Ctrl {
     /// `android::drain` → `ask_cert_password`.
     #[cfg(target_os = "android")]
     fn pick_cert_file(&self) -> Result<Option<(Vec<u8>, String)>, String> {
-        crate::android::pick_file()?;
+        crate::android::pick_file(crate::android::PICK_CERT)?;
         Ok(None)
     }
 
@@ -1371,6 +1401,127 @@ impl Ctrl {
         };
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         std::fs::read(&path).map(|b| Some((b, name))).map_err(|e| format!("{}: {e}", path.display()))
+    }
+
+    // ================================================================ backup
+
+    /// Saves the receipts (and hidden bank payments) into one file the user keeps.
+    fn backup_export(&self) {
+        let (bytes, name) = {
+            let s = self.s.borrow();
+            let mut ignored: Vec<String> = s.ignored.iter().cloned().collect();
+            ignored.sort();
+            (crate::backup::export(&s.receipts, ignored, &s.settings.register_id), crate::backup::file_name(Utc::now()))
+        };
+        self.save_backup_file(&name, &bytes);
+    }
+
+    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+    fn save_backup_file(&self, name: &str, bytes: &[u8]) {
+        let Some(path) = rfd::FileDialog::new()
+            .set_title(self.t("settings.backup_export"))
+            .set_file_name(name)
+            .add_filter("JSON", &["json"])
+            .save_file()
+        else {
+            return;
+        };
+        self.backup_saved(std::fs::write(&path, bytes).err().map(|e| format!("{}: {e}", path.display())));
+    }
+
+    /// Android: the user chooses where (Drive, Downloads…); the result comes back through
+    /// `android::drain` → `backup_saved`.
+    #[cfg(target_os = "android")]
+    fn save_backup_file(&self, name: &str, bytes: &[u8]) {
+        if let Err(e) = crate::android::save_file(name, bytes) {
+            self.backup_saved(Some(e));
+        }
+    }
+
+    /// iOS: into the app's Documents folder (Files app), where it can be shared or moved.
+    #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos", target_os = "android")))]
+    fn save_backup_file(&self, name: &str, bytes: &[u8]) {
+        let Some(dir) = self.store.import_dir() else { return };
+        let path = dir.join(name);
+        match std::fs::write(&path, bytes) {
+            Ok(()) => self.toast(&self.tf("backup.saved_to", &[("path", &path.display().to_string())])),
+            Err(e) => self.backup_saved(Some(format!("{}: {e}", path.display()))),
+        }
+    }
+
+    pub fn backup_saved(&self, error: Option<String>) {
+        match error {
+            None => self.toast(&self.t("backup.saved")),
+            Some(e) => self.toast(&self.tf("backup.failed", &[("error", &e)])),
+        }
+    }
+
+    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+    fn backup_import(&self) {
+        let Some(path) = rfd::FileDialog::new()
+            .set_title(self.t("settings.backup_import"))
+            .add_filter("JSON", &["json"])
+            .pick_file()
+        else {
+            return;
+        };
+        match std::fs::read(&path) {
+            Ok(bytes) => self.restore_backup(&bytes),
+            Err(e) => self.toast(&format!("{}: {e}", path.display())),
+        }
+    }
+
+    /// Android: system file picker; the file arrives through `android::drain` → `restore_backup`.
+    #[cfg(target_os = "android")]
+    fn backup_import(&self) {
+        if let Err(e) = crate::android::pick_file(crate::android::PICK_BACKUP) {
+            self.toast(&e);
+        }
+    }
+
+    /// iOS: the newest backup in the app's Documents folder (Files app).
+    #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos", target_os = "android")))]
+    fn backup_import(&self) {
+        let folder = self.store.import_dir().map(|d| d.display().to_string()).unwrap_or_default();
+        let Some(path) = self.store.find_backup_file() else {
+            return self.toast(&self.tf("backup.not_found", &[("path", &folder)]));
+        };
+        match std::fs::read(&path) {
+            Ok(bytes) => self.restore_backup(&bytes),
+            Err(e) => self.toast(&format!("{}: {e}", path.display())),
+        }
+    }
+
+    /// Adds the receipts from a backup that are not here yet. Receipts not reported to EET
+    /// stay queued and are sent under the register that issued them, as a repeated send
+    /// (the old device may have sent them after the backup; EET counts a sale once).
+    pub fn restore_backup(&self, bytes: &[u8]) {
+        let backup = match crate::backup::parse(bytes) {
+            Ok(b) => b,
+            Err(e) => return self.toast(&self.tf("backup.invalid", &[("error", &e)])),
+        };
+        let added = {
+            let mut s = self.s.borrow_mut();
+            let mut added = 0;
+            for mut r in backup.receipts {
+                if s.receipt(&r.no).is_some() {
+                    continue;
+                }
+                if matches!(r.eet, EetState::Pending | EetState::Sending | EetState::Error) {
+                    r.eet = EetState::Pending;
+                    r.eet_attempted = true;
+                }
+                s.receipts.push(r);
+                added += 1;
+            }
+            s.ignored.extend(backup.ignored);
+            added
+        };
+        self.save_receipts();
+        self.store.save_ignored(&self.s.borrow().ignored);
+        self.refresh_all();
+        self.toast(&self.tf("backup.restored", &[("n", &added.to_string())]));
+        self.resend_failed();
     }
 
     fn password_cancelled(&self) {

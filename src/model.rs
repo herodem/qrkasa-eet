@@ -98,6 +98,9 @@ pub struct Receipt {
     /// The money of this receipt was returned by receipt `refunded_by`.
     #[serde(default)]
     pub refunded_by: Option<String>,
+    /// Register (`id_pokl`) that issued the receipt; `None` = the current one (older data).
+    #[serde(default)]
+    pub register_id: Option<String>,
 }
 
 impl Receipt {
@@ -149,7 +152,9 @@ pub struct Settings {
     pub language: String,
     pub eet_enabled: bool,
     pub eic: String,
+    /// Registration unit (`id_jednotky`) assigned by the tax office; 0 = not filled in yet.
     pub unit_id: u32,
+    /// This device's register ID; generated on the first start (see `device.rs`).
     pub register_id: String,
     pub production: bool,
     /// `prefix-number/bank` or IBAN.
@@ -165,8 +170,8 @@ impl Default for Settings {
             language: "cs".into(),
             eet_enabled: true,
             eic: String::new(),
-            unit_id: 11,
-            register_id: "qrkasa-eet-1".into(),
+            unit_id: 0,
+            register_id: String::new(),
             production: false,
             account: String::new(),
             recipient: String::new(),

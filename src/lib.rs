@@ -11,7 +11,9 @@ slint::include_modules!();
 
 #[cfg(target_os = "android")]
 mod android;
+mod backup;
 mod controller;
+mod device;
 mod i18n;
 mod model;
 mod qr;
