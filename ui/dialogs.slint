@@ -202,6 +202,7 @@ export component PasswordDialog inherits Rectangle {
 
 // Receipt details with actions (check payment, send to EET again), slides up from the bottom.
 export component ReceiptSheet inherits Rectangle {
+    property <bool> ask-refund;
     background: Theme.scrim;
 
     TouchArea {
@@ -316,6 +317,13 @@ export component ReceiptSheet inherits Rectangle {
                     Api.detail-resend();
                 }
             }
+            if !Api.detail-busy && Api.detail-can-refund: AppButton {
+                kind: ButtonKind.outlined;
+                text: Tr.t("receipt.refund");
+                clicked => {
+                    root.ask-refund = true;
+                }
+            }
             AppButton {
                 kind: ButtonKind.text;
                 text: Tr.t("common.close");
@@ -323,6 +331,19 @@ export component ReceiptSheet inherits Rectangle {
                     Api.detail-close();
                 }
             }
+        }
+    }
+
+    if root.ask-refund: ConfirmDialog {
+        width: 100%;
+        height: 100%;
+        text: Api.detail-refund-confirm;
+        yes => {
+            root.ask-refund = false;
+            Api.detail-refund();
+        }
+        no => {
+            root.ask-refund = false;
         }
     }
 }

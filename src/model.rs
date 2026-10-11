@@ -92,6 +92,12 @@ pub struct Receipt {
     pub payer_name: Option<String>,
     #[serde(default)]
     pub payer_account: Option<String>,
+    /// This receipt returns the money of receipt `refund_of` (negative amount).
+    #[serde(default)]
+    pub refund_of: Option<String>,
+    /// The money of this receipt was returned by receipt `refunded_by`.
+    #[serde(default)]
+    pub refunded_by: Option<String>,
 }
 
 impl Receipt {
@@ -114,9 +120,18 @@ impl Receipt {
             && matches!(self.payment, PaymentState::Pending | PaymentState::Manual | PaymentState::Underpaid)
     }
 
+    /// A paid sale whose money has not been returned yet.
+    pub fn can_refund(&self) -> bool {
+        self.is_paid() && self.amount > 0 && self.refund_of.is_none() && self.refunded_by.is_none()
+    }
+
     /// Text key for the payment state; cash is "paid in cash", not "confirmed by bank".
     pub fn payment_key(&self) -> &'static str {
-        if self.method == Method::Cash && self.payment == PaymentState::Paid {
+        if self.refund_of.is_some() {
+            "payment.refund"
+        } else if self.refunded_by.is_some() {
+            "payment.refunded"
+        } else if self.method == Method::Cash && self.payment == PaymentState::Paid {
             "payment.cash"
         } else {
             self.payment.key()

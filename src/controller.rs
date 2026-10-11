@@ -177,6 +177,8 @@ struct State {
     pending_p12: Option<(Vec<u8>, String)>,
     /// Closing the result dialog returns to the home screen.
     result_goes_home: bool,
+    /// "Cash" pressed – waiting for the user to confirm the amount.
+    cash_confirm: bool,
     /// "Unmatched payments" screen: incoming payments without a receipt.
     incoming: Vec<Unmatched>,
     incoming_open: bool,
@@ -205,6 +207,20 @@ impl State {
 
     fn amount(&self) -> i64 {
         self.digits.parse::<i64>().unwrap_or(0) * 100
+    }
+
+    /// Next receipt number: `YYMMDD` of today + the day's next free sequence number.
+    fn next_receipt_no(&self) -> String {
+        let today = prague_date(Utc::now());
+        let prefix = day_prefix(today);
+        let seq = self
+            .receipts
+            .iter()
+            .filter_map(|r| r.no.strip_prefix(prefix.as_str()).and_then(|n| n.parse::<u32>().ok()))
+            .max()
+            .unwrap_or(0)
+            + 1;
+        matching::variable_symbol(today, seq)
     }
 
     fn busy(&self) -> bool {
@@ -297,6 +313,12 @@ impl Ctrl {
         api.on_pay_qr(move || c.pay_qr());
         let c = self.clone();
         api.on_pay_cash(move || c.pay_cash());
+        let c = self.clone();
+        api.on_cash_confirmed(move || c.cash_confirmed());
+        let c = self.clone();
+        api.on_cash_cancelled(move || c.cash_cancelled());
+        let c = self.clone();
+        api.on_detail_refund(move || c.detail_refund());
         let c = self.clone();
         api.on_check_all(move || c.check_payments(None, CheckFor::All));
         let c = self.clone();
@@ -445,17 +467,8 @@ impl Ctrl {
     fn create_receipt(&self, amount: i64, method: Method, time: DateTime<Utc>, bank_tx: Option<String>) -> String {
         let no = {
             let mut s = self.s.borrow_mut();
-            // numbered by the day it is issued; next free number of that day
-            let today = prague_date(Utc::now());
-            let prefix = day_prefix(today);
-            let seq = s
-                .receipts
-                .iter()
-                .filter_map(|r| r.no.strip_prefix(prefix.as_str()).and_then(|n| n.parse::<u32>().ok()))
-                .max()
-                .unwrap_or(0)
-                + 1;
-            let no = matching::variable_symbol(today, seq);
+            // numbered by the day it is issued
+            let no = s.next_receipt_no();
             let paid = method == Method::Cash || bank_tx.is_some();
             let bank_tx_registered = bank_tx.as_ref().map(|_| Utc::now());
             let eet = if s.settings.eet_enabled { EetState::Pending } else { EetState::Off };
@@ -479,6 +492,8 @@ impl Ctrl {
                 registered_at: bank_tx_registered,
                 payer_name: None,
                 payer_account: None,
+                refund_of: None,
+                refunded_by: None,
             });
             no
         };
@@ -501,14 +516,33 @@ impl Ctrl {
         self.open_payment(no);
     }
 
+    /// "Cash" pressed: asks to confirm the amount first (`cash_confirmed`).
     fn pay_cash(&self) {
         let amount = self.s.borrow().amount();
         if amount <= 0 {
             return self.toast(&self.t("home.enter_amount"));
         }
+        self.s.borrow_mut().cash_confirm = true;
+        self.refresh_home();
+    }
+
+    fn cash_confirmed(&self) {
+        let amount = {
+            let mut s = self.s.borrow_mut();
+            s.cash_confirm = false;
+            s.amount()
+        };
+        if amount <= 0 {
+            return self.refresh_home();
+        }
         let no = self.create_receipt(amount, Method::Cash, Utc::now(), None);
         self.refresh_all();
         self.send_eet(&no, EetAfter::Toast);
+    }
+
+    fn cash_cancelled(&self) {
+        self.s.borrow_mut().cash_confirm = false;
+        self.refresh_home();
     }
 
     // ================================================================ payment screen
@@ -1066,6 +1100,46 @@ impl Ctrl {
         self.check_payments(Some(no), CheckFor::Detail);
     }
 
+    /// "Refund" pressed and confirmed in the UI: a new receipt with the negative amount,
+    /// reported to EET; the detail then shows that refund receipt.
+    fn detail_refund(&self) {
+        let no = {
+            let mut s = self.s.borrow_mut();
+            let Some(orig_no) = s.detail.as_ref().map(|d| d.no.clone()) else { return };
+            let Some(orig) = s.receipt(&orig_no).filter(|r| r.can_refund()).cloned() else { return };
+            let no = s.next_receipt_no();
+            let eet = if s.settings.eet_enabled { EetState::Pending } else { EetState::Off };
+            s.receipts.push(Receipt {
+                no: no.clone(),
+                amount: -orig.amount,
+                method: orig.method,
+                created_at: Utc::now(),
+                payment: PaymentState::Paid,
+                received: -orig.amount,
+                tip: 0,
+                transaction_ids: Vec::new(),
+                eet,
+                pok: None,
+                eet_test: false,
+                eet_error: None,
+                eet_attempted: false,
+                registered_at: None,
+                payer_name: orig.payer_name.clone(),
+                payer_account: orig.payer_account.clone(),
+                refund_of: Some(orig.no.clone()),
+                refunded_by: None,
+            });
+            if let Some(r) = s.receipt_mut(&orig.no) {
+                r.refunded_by = Some(no.clone());
+            }
+            s.detail = Some(DetailScreen { no: no.clone(), busy: true, message: None });
+            no
+        };
+        self.save_receipts();
+        self.refresh_all();
+        self.send_eet(&no, EetAfter::Detail);
+    }
+
     fn detail_resend(&self) {
         let no = {
             let mut s = self.s.borrow_mut();
@@ -1495,6 +1569,15 @@ impl Ctrl {
         });
 
         api.set_amount_text(i18n::money(&lang, s.amount()).into());
+        api.set_cash_confirm(
+            if s.cash_confirm {
+                let key = if s.settings.eet_enabled { "home.cash_confirm_eet" } else { "home.cash_confirm" };
+                i18n::tf(&lang, key, &[("amount", &i18n::money(&lang, s.amount()))])
+            } else {
+                String::new()
+            }
+            .into(),
+        );
         api.set_has_bank(s.bank.is_some());
         api.set_busy(s.busy());
         update_model(&self.today, rows);
@@ -1573,6 +1656,12 @@ impl Ctrl {
         if let Some(account) = &r.payer_account {
             rows.push(row("receipt.payer_account", account.clone()));
         }
+        if let Some(orig) = &r.refund_of {
+            rows.push(row("receipt.refund_of", orig.clone()));
+        }
+        if let Some(refund) = &r.refunded_by {
+            rows.push(row("receipt.refunded_by", refund.clone()));
+        }
         rows.push(row("receipt.payment", payment));
         rows.push(row("receipt.eet", eet));
         update_model(&self.detail_rows, rows);
@@ -1583,6 +1672,9 @@ impl Ctrl {
         api.set_detail_busy(d.busy || r.eet == EetState::Sending);
         api.set_detail_can_check(s.bank.is_some() && r.awaits_bank());
         api.set_detail_can_resend(r.can_resend());
+        api.set_detail_can_refund(r.can_refund());
+        let key = if s.settings.eet_enabled { "receipt.refund_confirm_eet" } else { "receipt.refund_confirm" };
+        api.set_detail_refund_confirm(i18n::tf(&lang, key, &[("amount", &i18n::money(&lang, r.amount))]).into());
         api.set_detail_visible(true);
     }
 

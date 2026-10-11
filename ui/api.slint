@@ -61,7 +61,11 @@ export global Api {
     in property <[ReceiptRow]> today;
     callback key(string);
     callback pay-qr();
+    // "Cash" asks first: the question (empty = no dialog) and the answers
     callback pay-cash();
+    in property <string> cash-confirm;
+    callback cash-confirmed();
+    callback cash-cancelled();
     callback check-all();
     callback open-receipt(string);
     callback open-settings();
@@ -90,6 +94,10 @@ export global Api {
     in property <bool> detail-busy;
     in property <bool> detail-can-check;
     in property <bool> detail-can-resend;
+    // refund: a negative receipt reported to EET; the question is asked in the UI first
+    in property <bool> detail-can-refund;
+    in property <string> detail-refund-confirm;
+    callback detail-refund();
     callback detail-check();
     callback detail-resend();
     callback detail-close();
