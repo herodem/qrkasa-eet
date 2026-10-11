@@ -1,2 +1,14 @@
-*.bash text eol=lf
-*.sh text eol=lf
+# Line endings: LF in the repository and in working copies, CRLF only for Windows scripts.
+* text=auto eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Binaries
+*.png binary
+*.jpg binary
+*.ico binary
+*.jar binary
+*.p12 binary
+*.pfx binary
+*.jks binary
+*.keystore binary
