@@ -1203,7 +1203,7 @@ impl Ctrl {
                 st.unit_id = unit;
             }
             let register = api.get_register_id().trim().to_string();
-            st.register_id = if register.is_empty() { "qrkasa-1".into() } else { register };
+            st.register_id = if register.is_empty() { "qrkasa-eet-1".into() } else { register };
             st.account = account;
             st.recipient = api.get_recipient().trim().to_string();
             st.eet_enabled = api.get_eet_enabled();

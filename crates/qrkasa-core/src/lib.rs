@@ -1,6 +1,6 @@
 //! # qrkasa-core
 //!
-//! UI-independent core of the **QRkasa** point-of-sale app:
+//! UI-independent core of the **QR Kasa EET** point-of-sale app:
 //!
 //! * [`p12`] – loads the cash-register certificate from a `.p12` file, including the
 //!   legacy 3DES/RC2 format issued by the Czech EET certification authority,

@@ -1,6 +1,6 @@
 [package]
 name = "qrkasa-core"
-description = "QRkasa core: Czech EET 2.0 sales reporting, QR payments (SPAYD), Fio bank API, payment matching"
+description = "QR Kasa EET core: Czech EET 2.0 sales reporting, QR payments (SPAYD), Fio bank API, payment matching"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"

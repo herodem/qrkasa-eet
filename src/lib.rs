@@ -87,9 +87,9 @@ fn center_on_screen(ui: &AppWindow) -> bool {
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
 fn android_main(app: slint::android::AndroidApp) {
-    // `adb logcat -s qrkasa` shows these; a panic would otherwise vanish without a trace
+    // `adb logcat -s qrkasa-eet` shows these; a panic would otherwise vanish without a trace
     android_logger::init_once(
-        android_logger::Config::default().with_max_level(log::LevelFilter::Info).with_tag("qrkasa"),
+        android_logger::Config::default().with_max_level(log::LevelFilter::Info).with_tag("qrkasa-eet"),
     );
     std::panic::set_hook(Box::new(|info| {
         log::error!("PANIC: {info}\n{}", std::backtrace::Backtrace::force_capture());

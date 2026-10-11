@@ -151,7 +151,7 @@ impl Default for Settings {
             eet_enabled: true,
             eic: String::new(),
             unit_id: 11,
-            register_id: "qrkasa-1".into(),
+            register_id: "qrkasa-eet-1".into(),
             production: false,
             account: String::new(),
             recipient: String::new(),
