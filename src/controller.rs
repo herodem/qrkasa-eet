@@ -484,6 +484,7 @@ impl Ctrl {
             if bank_tx.is_none() {
                 s.digits.clear();
             }
+            let register_id = s.settings.register_id.clone();
             s.receipts.push(Receipt {
                 no: no.clone(),
                 amount,
@@ -503,7 +504,7 @@ impl Ctrl {
                 payer_account: None,
                 refund_of: None,
                 refunded_by: None,
-                register_id: Some(s.settings.register_id.clone()),
+                register_id: Some(register_id),
             });
             no
         };
@@ -1130,6 +1131,7 @@ impl Ctrl {
             let Some(orig) = s.receipt(&orig_no).filter(|r| r.can_refund()).cloned() else { return };
             let no = s.next_receipt_no();
             let eet = if s.settings.eet_enabled { EetState::Pending } else { EetState::Off };
+            let register_id = s.settings.register_id.clone();
             s.receipts.push(Receipt {
                 no: no.clone(),
                 amount: -orig.amount,
@@ -1149,7 +1151,7 @@ impl Ctrl {
                 payer_account: orig.payer_account.clone(),
                 refund_of: Some(orig.no.clone()),
                 refunded_by: None,
-                register_id: Some(s.settings.register_id.clone()),
+                register_id: Some(register_id),
             });
             if let Some(r) = s.receipt_mut(&orig.no) {
                 r.refunded_by = Some(no.clone());
