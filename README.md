@@ -58,11 +58,8 @@ One-time setup (Ubuntu; the Android SDK + NDK as in the setup notes, then):
 ```sh
 rustup target add aarch64-linux-android
 cargo install cargo-ndk
-# Gradle 8.10.2
-curl -LO https://services.gradle.org/distributions/gradle-8.10.2-bin.zip
-unzip -q gradle-8.10.2-bin.zip -d ~/tools && echo 'export PATH=$PATH:$HOME/tools/gradle-8.10.2/bin' >> ~/.bashrc
-# optional, once: create the Gradle wrapper and commit it (then nobody needs Gradle installed)
-cd android && gradle wrapper --gradle-version 8.10.2
+# Gradle comes with the wrapper (android/gradlew); it downloads itself on the first build.
+# Upgrade: cd android && ./gradlew wrapper --gradle-version <version>
 ```
 Release signing: create a key once (`keytool -genkeypair -keystore ~/keys/qrkasa-eet-release.jks
 -alias qrkasa-eet -keyalg RSA -keysize 4096 -validity 10000`) and export

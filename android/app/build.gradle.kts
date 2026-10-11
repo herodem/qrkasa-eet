@@ -15,7 +15,7 @@ val jniLibsDir = layout.buildDirectory.dir("rustJniLibs")
 
 android {
     namespace = "cz.qrkasaeet.app"
-    compileSdk = 34
+    compileSdk = 36
     // the NDK that cargo-ndk uses too: ANDROID_NDK_VERSION, else the folder name of
     // ANDROID_NDK_ROOT / ANDROID_NDK_HOME (…/ndk/27.2.12479018)
     ndkVersion = System.getenv("ANDROID_NDK_VERSION")
@@ -25,7 +25,7 @@ android {
     defaultConfig {
         applicationId = "cz.qrkasaeet.app"
         minSdk = 26
-        targetSdk = 34
+        targetSdk = 36
         versionCode = providers.environmentVariable("QRKASA_VERSION_CODE").getOrElse("1").toInt()
         versionName = "0.1.0"
         ndk {
