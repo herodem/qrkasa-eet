@@ -120,8 +120,8 @@ impl Store {
     }
 
     /// First `.p12` / `.pfx` file in the import folder.
-    // used on phones only; desktop uses a file dialog
-    #[cfg_attr(any(target_os = "windows", target_os = "linux", target_os = "macos"), allow(dead_code))]
+    // used on iOS only; desktop uses a file dialog, Android the system picker
+    #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
     pub fn find_import_file(&self) -> Option<PathBuf> {
         let dir = self.import_dir()?;
         let mut files: Vec<PathBuf> = fs::read_dir(dir)
