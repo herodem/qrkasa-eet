@@ -102,6 +102,7 @@ fn android_main(app: slint::android::AndroidApp) {
         // reachable over USB: Android/data/cz.qrkasaeet.app/files – the certificate goes here
         import: app.external_data_path(),
     };
+    android::set_activity(app.activity_as_ptr());
     slint::android::init(app).expect("cannot initialise the Android backend");
     run_with(dirs);
 }

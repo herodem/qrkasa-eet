@@ -337,7 +337,7 @@ mod secure {
 /// AES-256-GCM through the Android Keystore, called over JNI.
 #[cfg(target_os = "android")]
 mod keystore {
-    use jni::objects::{JByteArray, JObject, JValue};
+    use jni::objects::{JByteArray, JObject, JString, JValue};
     use jni::{JNIEnv, JavaVM};
 
     const ALIAS: &str = "qrkasa-eet-secrets";
@@ -352,11 +352,30 @@ mod keystore {
         let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) }.map_err(|e| e.to_string())?;
         let mut env = vm.attach_current_thread().map_err(|e| e.to_string())?;
         let result = env.with_local_frame(32, |env| f(env));
-        if env.exception_check().unwrap_or(false) {
-            let _ = env.exception_describe();
-            let _ = env.exception_clear();
+        // a Java exception would otherwise surface only as "Java exception was thrown":
+        // take its text (class and message) into the error and the log
+        let java = pending_exception(&mut env);
+        result.map_err(|e| {
+            let msg = match java {
+                Some(java) => java,
+                None => e.to_string(),
+            };
+            log::error!("JNI: {msg}");
+            msg
+        })
+    }
+
+    /// Clears a pending Java exception and returns its `toString()`.
+    fn pending_exception(env: &mut JNIEnv) -> Option<String> {
+        if !env.exception_check().unwrap_or(false) {
+            return None;
         }
-        result.map_err(|e| format!("Android Keystore: {e}"))
+        let throwable = env.exception_occurred().ok();
+        let _ = env.exception_clear();
+        let throwable = throwable?;
+        let text = env.call_method(&throwable, "toString", "()Ljava/lang/String;", &[]).ok()?.l().ok()?;
+        let text: String = env.get_string(&JString::from(text)).ok()?.into();
+        Some(text)
     }
 
     /// The app's AES key, created on first use.

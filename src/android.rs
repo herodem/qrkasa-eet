@@ -7,6 +7,8 @@
 //!   (app started by "Open with") wait in the queue until [`drain`] runs at start.
 
 use std::collections::VecDeque;
+use std::ffi::c_void;
+use std::sync::atomic::{AtomicPtr, Ordering};
 use std::sync::Mutex;
 
 use jni::objects::{JByteArray, JClass, JObject, JString};
@@ -20,6 +22,15 @@ enum Event {
 }
 
 static EVENTS: Mutex<VecDeque<Event>> = Mutex::new(VecDeque::new());
+
+/// The `MainActivity` object (a global reference held by the activity glue). Note that
+/// `ndk_context` holds the *Application* context, which has none of our methods.
+static ACTIVITY: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
+
+/// Remembers the activity; called once from `android_main`.
+pub fn set_activity(activity: *mut c_void) {
+    ACTIVITY.store(activity, Ordering::Release);
+}
 
 fn push(event: Event) {
     if let Ok(mut q) = EVENTS.lock() {
@@ -43,8 +54,11 @@ pub fn drain() {
 /// Opens the system file picker; the result comes back through `nativeFileReceived`.
 pub fn pick_file() -> Result<(), String> {
     crate::store::with_jni(|env| {
-        // the activity object; owned by the glue, not a local reference of ours
-        let activity = unsafe { JObject::from_raw(ndk_context::android_context().context().cast()) };
+        // owned by the glue, not a local reference of ours
+        let activity = unsafe { JObject::from_raw(ACTIVITY.load(Ordering::Acquire).cast()) };
+        if activity.is_null() {
+            return Err(jni::errors::Error::NullPtr("activity"));
+        }
         env.call_method(&activity, "pickFile", "()V", &[])?;
         Ok(())
     })
