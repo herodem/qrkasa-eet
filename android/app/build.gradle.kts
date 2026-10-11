@@ -81,6 +81,12 @@ fun registerCargoTask(name: String, release: Boolean) = tasks.register<Exec>(nam
     )
     if (release) args += "--release"
     commandLine(args)
+    // Slint's Android backend compiles a small Java helper and needs android.jar:
+    // hand it the SDK and the compileSdk platform Gradle already resolved.
+    doFirst {
+        environment("ANDROID_HOME", android.sdkDirectory.absolutePath)
+        environment("ANDROID_JAR", android.bootClasspath.first { it.name == "android.jar" }.absolutePath)
+    }
 }
 
 val cargoDebug = registerCargoTask("cargoBuildDebug", release = false)
