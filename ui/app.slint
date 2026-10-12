@@ -21,6 +21,15 @@ export component AppWindow inherits Window {
     min-height: 520px;
     background: Theme.background;
 
+    // phones: the status bar area above the safe area continues the coloured top bar
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.safe-area-insets.top;
+        background: Theme.bar;
+    }
+
     safe := Rectangle {
         x: root.safe-area-insets.left;
         y: root.safe-area-insets.top;

@@ -3,7 +3,7 @@
 <resources>
     <style name="Theme.QrKasa" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/app_background</item>
-        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowSplashScreenBackground">@color/app_background</item>
     </style>
 </resources>

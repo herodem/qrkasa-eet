@@ -221,6 +221,7 @@ export component HomePage inherits Rectangle {
             // desktop shows the name in the window title bar; phones have no title bar
             title: Api.touch ? Tr.t("app.title") : "";
             if Api.has-bank: IconButton {
+                on-bar: true;
                 icon: @image-url("icons/bank.svg");
                 label: Tr.t("incoming.title");
                 clicked => {
@@ -228,6 +229,7 @@ export component HomePage inherits Rectangle {
                 }
             }
             if Api.has-bank: IconButton {
+                on-bar: true;
                 icon: @image-url("icons/sync.svg");
                 label: Tr.t("home.check_payments");
                 enabled: !Api.busy;
@@ -236,6 +238,7 @@ export component HomePage inherits Rectangle {
                 }
             }
             IconButton {
+                on-bar: true;
                 icon: @image-url("icons/settings.svg");
                 label: Tr.t("settings.title");
                 clicked => {
