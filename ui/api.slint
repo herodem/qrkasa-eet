@@ -140,6 +140,11 @@ export global Api {
     in-out property <string> register-id;
     in-out property <string> account;
     in-out property <string> recipient;
+    // template of the QR payments' variable symbol, its example / capacity and error
+    in-out property <string> vs-template;
+    in property <string> vs-preview;
+    in property <string> vs-error;
+    callback vs-template-edited(string);
     in-out property <string> fio-token;
     in property <string> account-error;
     in property <bool> has-cert;

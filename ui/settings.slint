@@ -245,6 +245,17 @@ export component SettingsPage inherits Rectangle {
                             text <=> Api.recipient;
                         }
                     }
+                    Field {
+                        label: Tr.t("settings.vs");
+                        hint: Api.vs-preview + "\n" + Tr.t("settings.vs_help");
+                        error: Api.vs-error;
+                        LineEdit {
+                            text <=> Api.vs-template;
+                            edited(text) => {
+                                Api.vs-template-edited(text);
+                            }
+                        }
+                    }
 
                     // ---------------------------------------------- bank
                     SectionTitle {

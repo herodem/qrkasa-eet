@@ -16,7 +16,7 @@ use chrono::{DateTime, NaiveDate, TimeZone, Utc};
 use chrono_tz::Europe::Prague;
 use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, Timer, TimerMode, VecModel, Weak};
 
-use qk::bank::{BankConfig, BankProvider, Transaction};
+use qk::bank::{normalize_vs, BankConfig, BankProvider, Transaction};
 use qk::eet::{self, Environment, RegisterConfig, Response, Sale, SendOptions};
 use qk::matching::{self, MatchOptions, MatchReport, PendingPayment, Unmatched, UnmatchedReason};
 use qk::p12::Certificate;
@@ -27,6 +27,7 @@ use qrkasa_core as qk;
 use crate::i18n::{self, LANGUAGES};
 use crate::model::{EetState, Method, PaymentState, Receipt, Settings};
 use crate::store::{Store, SECRET_CERT_PASSWORD, SECRET_FIO_TOKEN};
+use crate::vs::{Template, TemplateError};
 use crate::{qr, Api, AppWindow, DetailRow, IncomingRow, Page, ReceiptRow, Tr};
 
 /// The payment screen checks the bank automatically once this long after showing the QR.
@@ -34,6 +35,8 @@ const AUTO_CHECK_AFTER: Duration = Duration::from_secs(20);
 const EET_TIMEOUT: Duration = Duration::from_secs(10);
 /// "Unmatched payments" screen: how far back to look for payments that belong to no receipt.
 const INCOMING_DAYS: i64 = 89; // Fio: older than 90 days needs unlocking in internet banking
+/// A variable symbol is not given out again while a payment for it may still arrive.
+const VS_TAKEN_DAYS: i64 = 90;
 
 thread_local! {
     static CTRL: RefCell<Option<Rc<Ctrl>>> = const { RefCell::new(None) };
@@ -75,11 +78,6 @@ fn set_payer(r: &mut Receipt, tx: &Transaction) {
     if r.payer_account.is_none() {
         r.payer_account = tx.counterparty_account.clone().filter(|a| !a.trim().is_empty());
     }
-}
-
-/// Receipt numbers start with the issue date (`YYMMDD`).
-fn day_prefix(d: NaiveDate) -> String {
-    matching::variable_symbol(d, 0)[..6].to_string()
 }
 
 fn prague_date(t: DateTime<Utc>) -> NaiveDate {
@@ -209,10 +207,9 @@ impl State {
         self.digits.parse::<i64>().unwrap_or(0) * 100
     }
 
-    /// Next receipt number: `YYMMDD` of today + the day's next free sequence number.
+    /// Next receipt number, unique for ever: `YYYYMMDD-device-sequence` (`20261012-000-0003`).
     fn next_receipt_no(&self) -> String {
-        let today = prague_date(Utc::now());
-        let prefix = day_prefix(today);
+        let prefix = format!("{}-{:03}-", prague_date(Utc::now()).format("%Y%m%d"), self.settings.device_no);
         let seq = self
             .receipts
             .iter()
@@ -220,11 +217,45 @@ impl State {
             .max()
             .unwrap_or(0)
             + 1;
-        matching::variable_symbol(today, seq)
+        format!("{prefix}{seq:04}")
+    }
+
+    /// A variable symbol for a new QR payment from the template in the settings: the first
+    /// one that no receipt of the last 90 days (or one still waiting for its money) uses.
+    /// Symbols are compared as the bank sees them (without leading zeros).
+    fn next_vs(&self) -> Result<String, String> {
+        let lang = self.lang();
+        let template = &self.settings.vs_template;
+        let t = Template::parse(template)
+            .map_err(|e| i18n::tf(&lang, "home.vs_invalid", &[("error", &template_error(&lang, &e))]))?;
+        let since = Utc::now() - chrono::Duration::days(VS_TAKEN_DAYS);
+        let taken: HashSet<String> = self
+            .receipts
+            .iter()
+            .filter(|r| r.created_at >= since || r.awaits_bank())
+            .filter_map(|r| normalize_vs(r.vs()))
+            .collect();
+        let today = prague_date(Utc::now());
+        for seq in 1..=t.max_seq() {
+            let Some(vs) = t.render(today, self.settings.device_no, seq) else { break };
+            if normalize_vs(&vs).is_some_and(|n| !taken.contains(&n)) {
+                return Ok(vs);
+            }
+        }
+        Err(i18n::tf(&lang, "home.vs_full", &[("template", template)]))
     }
 
     fn busy(&self) -> bool {
         self.jobs > 0 || self.bank.as_ref().is_some_and(|b| b.running)
+    }
+}
+
+/// Why a variable-symbol template is wrong, for the user.
+fn template_error(lang: &str, e: &TemplateError) -> String {
+    match e {
+        TemplateError::TooLong(n) => i18n::tf(lang, "vs.too_long", &[("n", &n.to_string())]),
+        TemplateError::NoSequence => i18n::t(lang, "vs.no_sequence"),
+        TemplateError::Invalid(run) => i18n::tf(lang, "vs.invalid", &[("run", run)]),
     }
 }
 
@@ -324,6 +355,8 @@ impl Ctrl {
         api.on_cash_cancelled(move || c.cash_cancelled());
         let c = self.clone();
         api.on_detail_refund(move || c.detail_refund());
+        let c = self.clone();
+        api.on_vs_template_edited(move |text| c.vs_template_edited(&text));
         let c = self.clone();
         api.on_backup_export(move || c.backup_export());
         let c = self.clone();
@@ -473,7 +506,14 @@ impl Ctrl {
 
     /// New receipt numbered `YYMMDD` + daily sequence (also the QR variable symbol).
     /// `time` is when the sale happened; `bank_tx` marks a payment already seen in the bank.
-    fn create_receipt(&self, amount: i64, method: Method, time: DateTime<Utc>, bank_tx: Option<String>) -> String {
+    fn create_receipt(
+        &self,
+        amount: i64,
+        method: Method,
+        time: DateTime<Utc>,
+        bank_tx: Option<String>,
+        vs: Option<String>,
+    ) -> String {
         let no = {
             let mut s = self.s.borrow_mut();
             // numbered by the day it is issued
@@ -487,6 +527,7 @@ impl Ctrl {
             let register_id = s.settings.register_id.clone();
             s.receipts.push(Receipt {
                 no: no.clone(),
+                vs,
                 amount,
                 method,
                 created_at: time,
@@ -523,7 +564,12 @@ impl Ctrl {
         if !has_account {
             return self.toast(&self.t("home.setup_account"));
         }
-        let no = self.create_receipt(amount, Method::Qr, Utc::now(), None);
+        let next = self.s.borrow().next_vs();
+        let vs = match next {
+            Ok(vs) => vs,
+            Err(msg) => return self.toast(&msg),
+        };
+        let no = self.create_receipt(amount, Method::Qr, Utc::now(), None, Some(vs));
         self.open_payment(no);
     }
 
@@ -546,7 +592,7 @@ impl Ctrl {
         if amount <= 0 {
             return self.refresh_home();
         }
-        let no = self.create_receipt(amount, Method::Cash, Utc::now(), None);
+        let no = self.create_receipt(amount, Method::Cash, Utc::now(), None, None);
         self.refresh_all();
         self.send_eet(&no, EetAfter::Toast);
     }
@@ -566,7 +612,7 @@ impl Ctrl {
             let req = account_to_iban(&s.settings.account).map(|iban| PaymentRequest {
                 iban,
                 amount: Amount(r.amount),
-                variable_symbol: r.no.clone(),
+                variable_symbol: r.vs().to_string(),
                 message: None,
                 recipient: (!recipient.is_empty()).then(|| recipient.to_string()),
                 instant: true,
@@ -726,7 +772,7 @@ impl Ctrl {
                 .iter()
                 .map(|r| PendingPayment {
                     receipt_no: r.no.clone(),
-                    variable_symbol: r.no.clone(),
+                    variable_symbol: r.vs().to_string(),
                     amount: Amount(r.amount),
                     issued: prague_date(r.created_at),
                 })
@@ -1134,6 +1180,7 @@ impl Ctrl {
             let register_id = s.settings.register_id.clone();
             s.receipts.push(Receipt {
                 no: no.clone(),
+                vs: None,
                 amount: -orig.amount,
                 method: orig.method,
                 created_at: Utc::now(),
@@ -1224,7 +1271,7 @@ impl Ctrl {
                 .map(|t| t.with_timezone(&Utc))
                 .unwrap_or_else(Utc::now)
         };
-        let no = self.create_receipt(tx.amount.hellers(), Method::Qr, time, Some(tx.id.clone()));
+        let no = self.create_receipt(tx.amount.hellers(), Method::Qr, time, Some(tx.id.clone()), None);
         if let Some(r) = self.s.borrow_mut().receipt_mut(&no) {
             set_payer(r, &tx);
         }
@@ -1265,6 +1312,7 @@ impl Ctrl {
             api.set_production(st.production);
             api.set_unit_id(if st.unit_id == 0 { String::new() } else { st.unit_id.to_string() }.into());
             api.set_register_id(st.register_id.as_str().into());
+            api.set_vs_template(st.vs_template.as_str().into());
             api.set_account(st.account.as_str().into());
             api.set_recipient(st.recipient.as_str().into());
             api.set_fio_token(SharedString::new());
@@ -1272,6 +1320,37 @@ impl Ctrl {
             api.set_page(Page::Settings);
         }
         self.refresh_settings();
+        let template = self.s.borrow().settings.vs_template.clone();
+        self.vs_template_edited(&template);
+    }
+
+    /// Checks a variable-symbol template: `Ok` = example and capacity, `Err` = what is wrong.
+    fn check_vs_template(&self, template: &str) -> Result<String, String> {
+        let lang = self.lang();
+        let device = self.s.borrow().settings.device_no;
+        let t = Template::parse(template).map_err(|e| template_error(&lang, &e))?;
+        if device >= t.max_devices() {
+            return Err(i18n::tf(&lang, "vs.device", &[("n", &device.to_string())]));
+        }
+        let example = t.render(prague_date(Utc::now()), device, 1).unwrap_or_default();
+        Ok(i18n::tf(
+            &lang,
+            "settings.vs_preview",
+            &[("example", &example), ("devices", &t.max_devices().to_string()), ("max", &t.max_seq().to_string())],
+        ))
+    }
+
+    /// Typing in the template field: show the example or the error right away.
+    fn vs_template_edited(&self, text: &str) {
+        let Some(ui) = self.ui() else { return };
+        let api = ui.global::<Api>();
+        match self.check_vs_template(text) {
+            Ok(preview) => {
+                api.set_vs_preview(preview.into());
+                api.set_vs_error(SharedString::new());
+            }
+            Err(e) => api.set_vs_error(e.into()),
+        }
     }
 
     fn close_settings(&self) {
@@ -1294,9 +1373,15 @@ impl Ctrl {
             }
         }
         api.set_account_error(SharedString::new());
+        let vs_template = api.get_vs_template().trim().to_ascii_uppercase();
+        if let Err(e) = self.check_vs_template(&vs_template) {
+            api.set_vs_error(e.into());
+            return false;
+        }
         {
             let mut s = self.s.borrow_mut();
             let st = &mut s.settings;
+            st.vs_template = vs_template;
             let unit = api.get_unit_id().trim().to_string();
             if unit.is_empty() {
                 st.unit_id = 0;
@@ -1315,6 +1400,7 @@ impl Ctrl {
             let st = &s.settings;
             api.set_unit_id(if st.unit_id == 0 { String::new() } else { st.unit_id.to_string() }.into());
             api.set_register_id(st.register_id.as_str().into());
+            api.set_vs_template(st.vs_template.as_str().into());
         }
         self.save_settings_file();
 
@@ -1747,7 +1833,7 @@ impl Ctrl {
         let running = s.bank.as_ref().is_some_and(|b| b.running);
 
         api.set_pay_amount(i18n::money(&lang, r.amount).into());
-        api.set_pay_vs(r.no.as_str().into());
+        api.set_pay_vs(r.vs().into());
         api.set_pay_error(p.qr_error.clone().unwrap_or_default().into());
         let status = p
             .status
@@ -1800,6 +1886,9 @@ impl Ctrl {
             row("receipt.method", t(r.method.key())),
             row("receipt.time", i18n::date_time(&lang, r.created_at)),
         ];
+        if r.method == Method::Qr {
+            rows.push(row("receipt.vs", r.vs().to_string()));
+        }
         if let Some(reg) = r.registered_later() {
             rows.push(row("receipt.registered", i18n::date_time(&lang, reg)));
         }

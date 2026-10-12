@@ -18,7 +18,7 @@ use serde::Serialize;
 use crate::model::{Receipt, Settings};
 
 /// Current schema version; raise it and add a step to `migrate` for every change.
-const SCHEMA_VERSION: i32 = 1;
+const SCHEMA_VERSION: i32 = 2;
 
 pub struct Db {
     conn: Connection,
@@ -97,12 +97,12 @@ impl Db {
         let tx = self.conn.unchecked_transaction()?;
         {
             let mut stmt = tx.prepare(
-                "INSERT INTO receipts (no, register_id, created_at, amount, payment, eet, data, updated_at, synced)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0)
+                "INSERT INTO receipts (no, register_id, created_at, amount, payment, eet, data, updated_at, synced, vs)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0, ?9)
                  ON CONFLICT (no) DO UPDATE SET
                     register_id = excluded.register_id, created_at = excluded.created_at,
                     amount = excluded.amount, payment = excluded.payment, eet = excluded.eet,
-                    data = excluded.data, updated_at = excluded.updated_at, synced = 0",
+                    data = excluded.data, updated_at = excluded.updated_at, synced = 0, vs = excluded.vs",
             )?;
             let now = now();
             for (r, data) in &changed {
@@ -115,6 +115,7 @@ impl Db {
                     tag(&r.eet),
                     data,
                     now,
+                    r.vs(),
                 ])?;
             }
         }
@@ -185,7 +186,19 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
              COMMIT;",
         )?;
     }
-    // future changes: `if version < 2 { … PRAGMA user_version = 2; }`
+    if version < 2 {
+        // the variable symbol, indexed: is a symbol still taken by a recent payment?
+        conn.execute_batch(
+            "BEGIN;
+             ALTER TABLE receipts ADD COLUMN vs TEXT;
+             UPDATE receipts SET vs = json_extract(data, '$.vs');
+             UPDATE receipts SET vs = no WHERE vs IS NULL;
+             CREATE INDEX receipts_vs ON receipts (vs);
+             PRAGMA user_version = 2;
+             COMMIT;",
+        )?;
+    }
+    // future changes: `if version < 3 { … PRAGMA user_version = 3; }`
     Ok(())
 }
 

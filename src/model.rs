@@ -59,8 +59,13 @@ pub enum EetState {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Receipt {
-    /// Receipt number, also the variable symbol (`YYMMDD` + daily sequence).
+    /// Receipt number, reported to EET; unique for ever: `YYYYMMDD-device-sequence`
+    /// (`20261012-000-0003`). Receipts of older versions have `YYMMDD` + sequence.
     pub no: String,
+    /// Variable symbol of the QR payment (see `vs.rs`); `None` for older receipts, whose
+    /// number was the symbol, and for receipts without a QR code.
+    #[serde(default)]
+    pub vs: Option<String>,
     /// Hellers.
     pub amount: i64,
     pub method: Method,
@@ -113,6 +118,11 @@ impl Receipt {
 }
 
 impl Receipt {
+    /// The variable symbol the payment carries.
+    pub fn vs(&self) -> &str {
+        self.vs.as_deref().unwrap_or(&self.no)
+    }
+
     pub fn is_paid(&self) -> bool {
         matches!(self.payment, PaymentState::Paid | PaymentState::Manual)
     }
@@ -156,6 +166,10 @@ pub struct Settings {
     pub unit_id: u32,
     /// This device's register ID; generated on the first start (see `device.rs`).
     pub register_id: String,
+    /// Template of the QR payments' variable symbol (see `vs.rs`).
+    pub vs_template: String,
+    /// This device's number among the devices sharing the data (`Z` in the template).
+    pub device_no: u32,
     pub production: bool,
     /// `prefix-number/bank` or IBAN.
     pub account: String,
@@ -172,6 +186,8 @@ impl Default for Settings {
             eic: String::new(),
             unit_id: 0,
             register_id: String::new(),
+            vs_template: "RRMMDDPPPP".into(),
+            device_no: 0,
             production: false,
             account: String::new(),
             recipient: String::new(),
