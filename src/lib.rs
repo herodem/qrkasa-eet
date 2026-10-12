@@ -13,6 +13,7 @@ slint::include_modules!();
 mod android;
 mod backup;
 mod controller;
+mod db;
 mod device;
 mod i18n;
 mod model;

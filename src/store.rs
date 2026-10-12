@@ -1,6 +1,9 @@
 //! Everything the app keeps on disk:
 //!
-//! * `settings.json`, `receipts.json` – plain JSON in the app's data folder,
+//! * `qrkasa.db` – SQLite database with the settings, receipts and hidden bank payments
+//!   (see `db.rs`). Older versions kept `settings.json`, `receipts.json` and `ignored.json`;
+//!   they are imported on the first start and renamed to `*.migrated`. If the database cannot
+//!   be opened, the app falls back to those JSON files so it keeps working.
 //! * `certificate.p12` – the cash-register certificate as loaded,
 //! * secrets (certificate password, bank token) – the system's secure store: Windows
 //!   Credential Manager, macOS/iOS Keychain, Linux Secret Service (GNOME Keyring, KWallet),
@@ -13,6 +16,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::db::Db;
 use crate::model::{EetState, Receipt, Settings};
 
 pub const SECRET_CERT_PASSWORD: &str = "cert_password";
@@ -49,6 +53,8 @@ impl Dirs {
 
 pub struct Store {
     dirs: Dirs,
+    /// `None` only when the database cannot be opened (then the JSON files are used).
+    db: Option<Db>,
 }
 
 impl Store {
@@ -59,7 +65,50 @@ impl Store {
         if let Some(import) = &dirs.import {
             let _ = fs::create_dir_all(import);
         }
-        Store { dirs }
+        let db = match Db::open(&dirs.data.join("qrkasa.db")) {
+            Ok(db) => Some(db),
+            Err(e) => {
+                eprintln!("cannot open the database, using the JSON files: {e}");
+                None
+            }
+        };
+        let store = Store { dirs, db };
+        store.migrate_json();
+        store
+    }
+
+    /// First start with the database: brings over the data of the JSON-based versions.
+    fn migrate_json(&self) {
+        let Some(db) = &self.db else { return };
+        if !db.is_empty().unwrap_or(false) {
+            return;
+        }
+        let files = ["settings.json", "receipts.json", "ignored.json"];
+        if !files.iter().any(|f| self.path(f).exists()) {
+            return;
+        }
+        let settings: Option<Settings> = read_json(&self.path("settings.json"));
+        let receipts: Vec<Receipt> = read_json(&self.path("receipts.json")).unwrap_or_default();
+        let hidden: HashSet<String> = read_json(&self.path("ignored.json")).unwrap_or_default();
+        let result = (|| {
+            if let Some(s) = &settings {
+                db.save_settings(s)?;
+            }
+            db.save_receipts(&receipts)?;
+            db.save_hidden(&hidden)
+        })();
+        match result {
+            Ok(()) => {
+                for f in files {
+                    let path = self.path(f);
+                    if path.exists() {
+                        let _ = fs::rename(&path, path.with_extension("json.migrated"));
+                    }
+                }
+                eprintln!("moved {} receipts from the JSON files into the database", receipts.len());
+            }
+            Err(e) => eprintln!("cannot move the JSON data into the database: {e}"),
+        }
     }
 
     fn path(&self, name: &str) -> PathBuf {
@@ -69,15 +118,31 @@ impl Store {
     // ------------------------------------------------------------ settings, receipts
 
     pub fn load_settings(&self) -> Settings {
-        read_json(&self.path("settings.json")).unwrap_or_default()
+        match &self.db {
+            Some(db) => db.load_settings().unwrap_or_else(|e| {
+                eprintln!("cannot read the settings: {e}");
+                None
+            }),
+            None => read_json(&self.path("settings.json")),
+        }
+        .unwrap_or_default()
     }
 
     pub fn save_settings(&self, s: &Settings) {
-        log_err("settings", write_json(&self.path("settings.json"), s));
+        match &self.db {
+            Some(db) => log_db("settings", db.save_settings(s)),
+            None => log_err("settings", write_json(&self.path("settings.json"), s)),
+        }
     }
 
     pub fn load_receipts(&self) -> Vec<Receipt> {
-        let mut list: Vec<Receipt> = read_json(&self.path("receipts.json")).unwrap_or_default();
+        let mut list: Vec<Receipt> = match &self.db {
+            Some(db) => db.load_receipts().unwrap_or_else(|e| {
+                eprintln!("cannot read the receipts: {e}");
+                Vec::new()
+            }),
+            None => read_json(&self.path("receipts.json")).unwrap_or_default(),
+        };
         // a send interrupted by closing the app is treated as not sent yet
         for r in &mut list {
             if r.eet == EetState::Sending {
@@ -87,17 +152,30 @@ impl Store {
         list
     }
 
+    /// Writes what changed (the database) or everything (the JSON fallback).
     pub fn save_receipts(&self, list: &[Receipt]) {
-        log_err("receipts", write_json(&self.path("receipts.json"), &list));
+        match &self.db {
+            Some(db) => log_db("receipts", db.save_receipts(list)),
+            None => log_err("receipts", write_json(&self.path("receipts.json"), &list)),
+        }
     }
 
     /// Bank transactions hidden on the "Bank payments" screen.
     pub fn load_ignored(&self) -> HashSet<String> {
-        read_json(&self.path("ignored.json")).unwrap_or_default()
+        match &self.db {
+            Some(db) => db.load_hidden().unwrap_or_else(|e| {
+                eprintln!("cannot read the hidden payments: {e}");
+                HashSet::new()
+            }),
+            None => read_json(&self.path("ignored.json")).unwrap_or_default(),
+        }
     }
 
     pub fn save_ignored(&self, ids: &HashSet<String>) {
-        log_err("ignored payments", write_json(&self.path("ignored.json"), ids));
+        match &self.db {
+            Some(db) => log_db("hidden payments", db.save_hidden(ids)),
+            None => log_err("ignored payments", write_json(&self.path("ignored.json"), ids)),
+        }
     }
 
     // ------------------------------------------------------------ certificate
@@ -172,6 +250,12 @@ impl Store {
 }
 
 fn log_err(what: &str, r: io::Result<()>) {
+    if let Err(e) = r {
+        eprintln!("cannot save {what}: {e}");
+    }
+}
+
+fn log_db(what: &str, r: rusqlite::Result<()>) {
     if let Err(e) = r {
         eprintln!("cannot save {what}: {e}");
     }
