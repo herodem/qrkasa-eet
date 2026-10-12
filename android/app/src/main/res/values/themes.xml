@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Window shown before Rust/Slint draws the first frame: the app's background colour
+     instead of the default black, so starting the app does not flash. -->
+<resources>
+    <color name="app_background">#F5FAF7</color>
+
+    <style name="Theme.QrKasa" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/app_background</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+</resources>

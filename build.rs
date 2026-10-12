@@ -1,4 +1,5 @@
-//! Compiles the Slint UI into Rust code.
+//! Compiles the Slint UI into Rust code and, on Windows, puts the app icon and the file
+//! details into the .exe.
 //!
 //! The widget style follows the platform so the standard controls (text fields, switches,
 //! combo boxes) look at home: Fluent on Windows/Linux, Material on Android, Cupertino on
@@ -19,4 +20,22 @@ fn main() {
     }
     println!("cargo:rerun-if-env-changed=SLINT_STYLE");
     slint_build::compile_with_config("ui/app.slint", config).expect("Slint UI failed to compile");
+
+    #[cfg(windows)]
+    if target_os == "windows" {
+        windows_resources();
+    }
+}
+
+/// Icon shown by Explorer and shortcuts (the window icon is set by Slint at run time) and
+/// the details Windows shows in the file's Properties. The version comes from Cargo.toml.
+#[cfg(windows)]
+fn windows_resources() {
+    println!("cargo:rerun-if-changed=ui/icons/app.ico");
+    let mut res = winresource::WindowsResource::new();
+    res.set_icon("ui/icons/app.ico")
+        .set("ProductName", "QR Kasa EET")
+        .set("FileDescription", "QR Kasa EET")
+        .set("LegalCopyright", "MIT License");
+    res.compile().expect("cannot embed the Windows icon (needs the Windows SDK's rc.exe)");
 }

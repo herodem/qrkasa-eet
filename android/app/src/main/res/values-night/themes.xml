@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Dark mode: same as values/themes.xml with the dark background (ui/theme.slint). -->
+<resources>
+    <color name="app_background">#0F1513</color>
+
+    <style name="Theme.QrKasa" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/app_background</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>

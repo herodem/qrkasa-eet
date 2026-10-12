@@ -6,6 +6,7 @@
     <application
         android:label="QR Kasa EET"
         android:icon="@mipmap/ic_launcher"
+        android:theme="@style/Theme.QrKasa"
         android:allowBackup="false">
 
         <!-- NativeActivity subclass: starts the Rust library (android_main) and adds what
