@@ -183,6 +183,9 @@ pub struct Settings {
     /// Android: this installation has its marker outside the system backup (see
     /// `android::check_marker`); settings with it but no marker were restored from a backup.
     pub backup_marker: bool,
+    /// This installation, never handed over (unlike `install_id`, which moves with the
+    /// register): marks it as the writer of its file in the synchronisation.
+    pub instance_id: String,
     pub production: bool,
     /// `prefix-number/bank` or IBAN.
     pub account: String,
@@ -206,6 +209,7 @@ impl Default for Settings {
             sync_joined: String::new(),
             register_filter: String::new(),
             backup_marker: false,
+            instance_id: String::new(),
             production: false,
             account: String::new(),
             recipient: String::new(),

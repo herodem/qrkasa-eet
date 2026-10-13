@@ -138,6 +138,18 @@ impl SyncBackend for GoogleDrive {
         Ok(())
     }
 
+    fn set_props(&mut self, id: &str, props: &HashMap<String, String>) -> Result<(), SyncError> {
+        let url = format!("{API}/files/{id}?fields=id");
+        let body = json!({ "appProperties": props }).to_string();
+        let res = self
+            .agent
+            .request("PATCH", &url)
+            .set("Authorization", &self.auth())
+            .set("Content-Type", "application/json; charset=UTF-8")
+            .send_string(&body);
+        json_response(res).map(|_| ())
+    }
+
     fn account(&mut self) -> Option<String> {
         let url = format!("{API}/about?fields=user(emailAddress)");
         let v = json_response(self.agent.get(&url).set("Authorization", &self.auth()).call()).ok()?;

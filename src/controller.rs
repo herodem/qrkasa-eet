@@ -205,7 +205,21 @@ struct State {
     sync_dirty: bool,
     /// The "add Z to the variable symbol" warning was shown after a synchronisation.
     vs_warned: bool,
+    /// Just signed in: the next run connects a disconnected own register again.
+    sync_claim: bool,
+    /// A question waiting for Yes / No (`ask_answered`).
+    ask: Option<Ask>,
 }
+
+/// Actions that need a confirmation.
+#[derive(Clone)]
+enum Ask {
+    /// Disconnect another device's register (file ID, register name).
+    Disconnect(String, String),
+    /// Continue on this device as the disconnected register of this name.
+    Switch(String),
+}
+
 
 impl State {
     fn lang(&self) -> String {
@@ -363,6 +377,7 @@ impl Ctrl {
             if settings.backup_marker && !crate::android::marker_existed() {
                 log::info!("data restored from the system backup: new device for the synchronisation");
                 settings.install_id.clear();
+                settings.instance_id.clear();
                 settings.device_no = 0;
                 settings.sync.clear();
                 settings.sync_joined.clear();
@@ -374,6 +389,10 @@ impl Ctrl {
         }
         if settings.install_id.is_empty() {
             settings.install_id = crate::device::new_install_id();
+            store.save_settings(&settings);
+        }
+        if settings.instance_id.is_empty() {
+            settings.instance_id = crate::device::new_install_id();
             store.save_settings(&settings);
         }
         let receipts = store.load_receipts();
@@ -462,7 +481,11 @@ impl Ctrl {
         let c = self.clone();
         api.on_sync_sign_out(move || c.sync_sign_out());
         let c = self.clone();
-        api.on_sync_remove(move |id| c.sync_remove(&id));
+        api.on_sync_remove(move |id| c.sync_disconnect(&id));
+        let c = self.clone();
+        api.on_ask_yes(move || c.ask_answered(true));
+        let c = self.clone();
+        api.on_ask_no(move || c.ask_answered(false));
         let c = self.clone();
         api.on_backup_export(move || c.backup_export());
         let c = self.clone();
@@ -1491,6 +1514,31 @@ impl Ctrl {
             api.set_vs_error(e.into());
             return false;
         }
+        // the name of another synchronised register: active → refused, disconnected → this
+        // device may continue as it (asked below, the rest is saved now)
+        let mut switch_to = None;
+        let mut register = api.get_register_id().trim().to_string();
+        // Some(true) = another active register has this name, Some(false) = a disconnected one
+        let (current, other_active) = {
+            let s = self.s.borrow();
+            let current = s.settings.register_id.clone();
+            let other = (!register.is_empty() && register != current && !s.settings.sync.is_empty())
+                .then(|| s.sync_devices.iter().find(|d| !d.own && d.name == register).map(|d| d.disconnected.is_none()))
+                .flatten();
+            (current, other)
+        };
+        match other_active {
+            Some(true) => {
+                api.set_register_id(current.as_str().into());
+                self.toast(&self.tf("sync.register_active", &[("name", &register)]));
+                return false;
+            }
+            Some(false) => {
+                switch_to = Some(register.clone());
+                register = current;
+            }
+            None => {}
+        }
         {
             let mut s = self.s.borrow_mut();
             let st = &mut s.settings;
@@ -1501,7 +1549,6 @@ impl Ctrl {
             } else if let Ok(unit) = unit.parse::<u32>() {
                 st.unit_id = unit;
             }
-            let register = api.get_register_id().trim().to_string();
             st.register_id = if register.is_empty() { crate::device::new_register_id() } else { register };
             st.account = account;
             st.recipient = api.get_recipient().trim().to_string();
@@ -1523,10 +1570,13 @@ impl Ctrl {
             self.connect_fio(token);
             api.set_fio_token(SharedString::new());
         }
-        if show_saved {
+        if show_saved && switch_to.is_none() {
             self.toast(&i18n::t(&lang, "common.saved"));
         }
         self.refresh_all();
+        if let Some(name) = switch_to {
+            self.ask(Ask::Switch(name));
+        }
         true
     }
 
@@ -1567,6 +1617,7 @@ impl Ctrl {
         self.s.borrow_mut().pending_p12 = Some((bytes, name));
         if let Some(ui) = self.ui() {
             let api = ui.global::<Api>();
+            api.set_password_title(self.t("settings.cert_password").into());
             api.set_password_subtitle(subtitle.into());
             api.set_password_visible(true);
         }
@@ -1644,6 +1695,8 @@ impl Ctrl {
             sync::Job {
                 refresh_token,
                 install_id: s.settings.install_id.clone(),
+                instance: s.settings.instance_id.clone(),
+                claim: s.sync_claim,
                 register_id: s.settings.register_id.clone(),
                 joined: s.settings.sync_joined.clone(),
                 device_no: s.settings.device_no,
@@ -1663,6 +1716,10 @@ impl Ctrl {
         let lang = self.lang();
         match result {
             Ok(outcome) => {
+                if let Some(stop) = outcome.stopped {
+                    return self.sync_stopped(stop);
+                }
+                self.s.borrow_mut().sync_claim = false;
                 if outcome.uploaded {
                     self.store.mark_synced(taken);
                 }
@@ -1726,8 +1783,17 @@ impl Ctrl {
 
     /// Reads the other devices' downloaded files.
     fn load_foreign(&self) {
-        let foreign: Vec<Receipt> = self.store.foreign_receipts().into_iter().flat_map(|(_, list)| list).collect();
-        self.s.borrow_mut().foreign = foreign;
+        let mut s = self.s.borrow_mut();
+        // a receipt number shows once: an own receipt wins over another device's copy
+        let mut seen: HashSet<String> = s.receipts.iter().map(|r| r.no.clone()).collect();
+        let foreign: Vec<Receipt> = self
+            .store
+            .foreign_receipts()
+            .into_iter()
+            .flat_map(|(_, list)| list)
+            .filter(|r| seen.insert(r.no.clone()))
+            .collect();
+        s.foreign = foreign;
     }
 
     /// "Sign in with Google Drive": the browser opens; the rest happens on a background thread.
@@ -1754,6 +1820,7 @@ impl Ctrl {
                     s.sync_running = false;
                     s.sync_status = None;
                     s.settings.sync = "gdrive".into();
+                    s.sync_claim = true;
                     if s.settings.sync_joined.is_empty() {
                         s.settings.sync_joined = Utc::now().to_rfc3339();
                     }
@@ -1788,39 +1855,67 @@ impl Ctrl {
         self.refresh_all();
     }
 
-    /// Removes another device (e.g. a lost phone): its receipts become this device's, then
-    /// its file is deleted from the Drive. Confirmed in the UI first.
-    fn sync_remove(&self, file_id: &str) {
+    /// This device may no longer write its register (disconnected or taken over elsewhere):
+    /// synchronisation off as after signing out – the own data stays – with the reason shown.
+    /// Right after signing in, a register taken over elsewhere makes this a new device instead.
+    fn sync_stopped(&self, stop: sync::Stop) {
         let lang = self.lang();
-        let Some(device) = self.s.borrow().sync_devices.iter().find(|d| d.file_id == file_id && !d.own).cloned() else {
-            return;
+        let claim = std::mem::take(&mut self.s.borrow_mut().sync_claim);
+        if claim && stop == sync::Stop::Taken {
+            {
+                let mut s = self.s.borrow_mut();
+                s.sync_running = false;
+                s.settings.install_id = crate::device::new_install_id();
+                s.settings.device_no = 0;
+                s.settings.sync_joined = Utc::now().to_rfc3339();
+            }
+            self.save_settings_file();
+            self.store.add_log(&i18n::t(&lang, "log.new_device"));
+            return self.sync_start(true);
+        }
+        let text = match &stop {
+            sync::Stop::Disconnected { by, at } => {
+                let when = DateTime::parse_from_rfc3339(at)
+                    .map(|t| i18n::date_time(&lang, t.with_timezone(&Utc)))
+                    .unwrap_or_default();
+                i18n::tf(&lang, "sync.stopped_disconnected", &[("by", by), ("time", &when)])
+            }
+            sync::Stop::Taken => i18n::t(&lang, "sync.stopped_taken"),
         };
+        self.sync_sign_out();
+        {
+            let mut s = self.s.borrow_mut();
+            s.sync_running = false;
+            s.sync_status = Some(text.clone());
+        }
+        self.toast(&text);
+        self.refresh_all();
+    }
+
+    /// "Disconnect" at another device (lost, broken): confirmation, then `do_disconnect`.
+    fn sync_disconnect(&self, file_id: &str) {
+        let device = self.s.borrow().sync_devices.iter().find(|d| d.file_id == file_id && !d.own).cloned();
+        if let Some(d) = device {
+            self.ask(Ask::Disconnect(d.file_id, d.name));
+        }
+    }
+
+    fn do_disconnect(&self, file_id: String, name: String) {
+        let lang = self.lang();
         let Some(token) = self.store.secret(SECRET_GOOGLE_TOKEN) else {
             return self.toast(&i18n::t(&lang, "sync.auth"));
         };
-        // take its receipts over first, so nothing is lost even if the deletion fails
-        let taken_over: Vec<Receipt> =
-            self.store.foreign_receipts().into_iter().filter(|(f, _)| *f == device.file_name).flat_map(|(_, l)| l).collect();
-        {
-            let mut s = self.s.borrow_mut();
-            for r in taken_over {
-                if !s.is_own(&r.no) {
-                    s.receipts.push(r);
-                }
-            }
-        }
-        self.save_receipts();
-        let id = file_id.to_string();
+        let by = self.s.borrow().settings.register_id.clone();
+        self.s.borrow_mut().sync_running = true;
+        self.refresh_settings();
         background(
-            move || GoogleDrive::connect(&token).and_then(|mut drive| sync::remove(&mut drive, &id)),
+            move || GoogleDrive::connect(&token).and_then(|mut drive| sync::disconnect(&mut drive, &file_id, &by)),
             move |c, result| {
                 let lang = c.lang();
+                c.s.borrow_mut().sync_running = false;
                 match result {
                     Ok(()) => {
-                        let _ = std::fs::remove_file(c.store.sync_dir().join(&device.file_name));
-                        c.s.borrow_mut().sync_devices.retain(|d| d.file_id != device.file_id);
-                        c.load_foreign();
-                        c.toast(&i18n::tf(&lang, "sync.removed", &[("name", &device.name)]));
+                        c.toast(&i18n::tf(&lang, "sync.disconnected", &[("name", &name)]));
                         c.sync_start(false);
                     }
                     Err(e) => c.toast(&i18n::tf(&lang, "sync.error", &[("error", &e.to_string())])),
@@ -1828,6 +1923,147 @@ impl Ctrl {
                 c.refresh_all();
             },
         );
+    }
+
+    /// Continue on this device as the disconnected register `name`: upload the own data,
+    /// download that register's, disconnect the own register, then take the data over.
+    fn do_switch(&self, name: String) {
+        let lang = self.lang();
+        let Some(token) = self.store.secret(SECRET_GOOGLE_TOKEN) else {
+            return self.toast(&i18n::t(&lang, "sync.auth"));
+        };
+        if self.s.borrow().sync_running {
+            return self.toast(&i18n::t(&lang, "sync.running"));
+        }
+        let Some((snapshot, _)) = self.store.sync_snapshot() else {
+            return self.toast(&i18n::tf(&lang, "sync.error", &[("error", "database")]));
+        };
+        let own_empty = !self.store.has_receipts();
+        let job = {
+            let mut s = self.s.borrow_mut();
+            s.sync_running = true;
+            s.sync_status = Some(i18n::tf(&lang, "sync.switch_running", &[("name", &name)]));
+            sync::Job {
+                refresh_token: token,
+                install_id: s.settings.install_id.clone(),
+                instance: s.settings.instance_id.clone(),
+                claim: false,
+                register_id: s.settings.register_id.clone(),
+                joined: s.settings.sync_joined.clone(),
+                device_no: s.settings.device_no,
+                snapshot,
+                pending: true,
+                dir: self.store.sync_dir(),
+            }
+        };
+        self.refresh_settings();
+        let target = name.clone();
+        background(
+            move || {
+                let mut drive = GoogleDrive::connect(&job.refresh_token)?;
+                // the own data first, so nothing of this register is missing in the Drive
+                let outcome = sync::run(&mut drive, &job)?;
+                if outcome.stopped.is_some() {
+                    return Err(SyncError::Other("this register may not write".into()));
+                }
+                sync::switch(&mut drive, &job.install_id, &job.instance, own_empty, &target, &job.register_id)
+            },
+            move |c, result| c.switched(result, name),
+        );
+    }
+
+    fn switched(&self, result: Result<sync::Switched, SyncError>, name: String) {
+        let lang = self.lang();
+        {
+            let mut s = self.s.borrow_mut();
+            s.sync_running = false;
+            s.sync_status = None;
+        }
+        let sw = match result {
+            Ok(sw) => sw,
+            Err(e) => {
+                self.toast(&i18n::tf(&lang, "sync.switch_failed", &[("error", &e.to_string())]));
+                return self.refresh_all();
+            }
+        };
+        let path = self.store.temp_path("switch.db");
+        let taken = std::fs::write(&path, &sw.data).map_err(|e| e.to_string()).and_then(|_| self.store.replace_data_from(&path));
+        let _ = std::fs::remove_file(&path);
+        if let Err(e) = taken {
+            // the Drive already has this device's data and the other register's file: signing
+            // in again on either device brings everything back
+            self.toast(&i18n::tf(&lang, "sync.switch_failed", &[("error", &e)]));
+            return self.sync_sign_out();
+        }
+        // this device is now that register
+        let (device_no, joined) = sync::number_and_joined(&sw.file);
+        {
+            let mut s = self.s.borrow_mut();
+            if let Some(id) = sync::install_id_of(&sw.file.name) {
+                s.settings.install_id = id.to_string();
+            }
+            s.settings.device_no = device_no;
+            s.settings.sync_joined = joined;
+            s.settings.register_id = name.clone();
+            s.sync_dirty = true;
+        }
+        self.save_settings_file();
+        if let Some((by, at)) = &sw.disconnected {
+            let when = DateTime::parse_from_rfc3339(at)
+                .map(|t| i18n::date_time(&lang, t.with_timezone(&Utc)))
+                .unwrap_or_default();
+            self.store.add_log(&i18n::tf(&lang, "log.disconnected", &[("by", by), ("time", &when)]));
+        }
+        self.store.add_log(&i18n::tf(&lang, "log.connected", &[("device", &crate::device::label())]));
+        let _ = std::fs::remove_file(self.store.sync_dir().join(&sw.file.name));
+        {
+            let receipts = self.store.load_receipts();
+            let ignored = self.store.load_ignored();
+            let mut s = self.s.borrow_mut();
+            s.receipts = receipts;
+            s.ignored = ignored;
+        }
+        self.load_foreign();
+        if let Some(ui) = self.ui() {
+            ui.global::<Api>().set_register_id(name.as_str().into());
+        }
+        self.toast(&i18n::tf(&lang, "sync.switched", &[("name", &name)]));
+        self.refresh_all();
+        self.sync_start(false);
+    }
+
+    // ---------------------------------------------------------------- questions
+
+    /// Shows the Yes / No question for `ask`.
+    fn ask(&self, ask: Ask) {
+        let text = match &ask {
+            Ask::Disconnect(_, name) => self.tf("sync.disconnect_confirm", &[("name", name)]),
+            Ask::Switch(name) => {
+                let own = self.s.borrow().settings.register_id.clone();
+                self.tf("sync.switch_confirm", &[("name", name), ("own", &own)])
+            }
+        };
+        self.s.borrow_mut().ask = Some(ask);
+        if let Some(ui) = self.ui() {
+            ui.global::<Api>().set_ask_text(text.into());
+        }
+    }
+
+    fn ask_answered(&self, yes: bool) {
+        let ask = self.s.borrow_mut().ask.take();
+        if let Some(ui) = self.ui() {
+            ui.global::<Api>().set_ask_text(SharedString::new());
+        }
+        if let (true, Some(ask)) = (yes, ask) {
+            self.run_ask(ask);
+        }
+    }
+
+    fn run_ask(&self, ask: Ask) {
+        match ask {
+            Ask::Disconnect(id, name) => self.do_disconnect(id, name),
+            Ask::Switch(name) => self.do_switch(name),
+        }
     }
 
     // ================================================================ backup
@@ -2373,15 +2609,37 @@ impl Ctrl {
                 if d.own {
                     name += &format!(" ({})", i18n::t(&lang, "sync.this_device"));
                 }
+                let info = match &d.disconnected {
+                    Some((by, at)) => {
+                        let at = DateTime::parse_from_rfc3339(at)
+                            .map(|t| i18n::date_time(&lang, t.with_timezone(&Utc)))
+                            .unwrap_or_default();
+                        i18n::tf(&lang, "sync.device_disconnected", &[("by", by), ("time", &at)])
+                    }
+                    None => i18n::tf(&lang, "sync.device_info", &[("no", &d.device_no.to_string()), ("time", &when)]),
+                };
                 SyncDeviceRow {
                     id: d.file_id.as_str().into(),
                     name: name.into(),
-                    info: i18n::tf(&lang, "sync.device_info", &[("no", &d.device_no.to_string()), ("time", &when)]).into(),
+                    info: info.into(),
                     own: d.own,
+                    active: d.disconnected.is_none(),
                 }
             })
             .collect();
         update_model(&self.sync_rows, rows);
+        let log: Vec<String> = self
+            .store
+            .load_log(5)
+            .into_iter()
+            .map(|(time, text)| {
+                let when = DateTime::parse_from_rfc3339(&time)
+                    .map(|t| i18n::date_time(&lang, t.with_timezone(&Utc)))
+                    .unwrap_or(time);
+                format!("{when} · {text}")
+            })
+            .collect();
+        api.set_sync_log(log.join("\n").into());
     }
 
     fn refresh_incoming(&self) {

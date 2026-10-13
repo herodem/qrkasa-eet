@@ -29,6 +29,8 @@ export struct SyncDeviceRow {
     name: string,
     info: string,
     own: bool,
+    // not disconnected: can be disconnected from here
+    active: bool,
 }
 
 // A bank payment that belongs to no receipt ("Bank payments" screen).
@@ -82,6 +84,10 @@ export global Api {
     // "Cash" asks first: the question (empty = no dialog) and the answers
     callback pay-cash();
     in property <string> cash-confirm;
+    // a Yes / No question from the app (disconnect a register, continue as another…)
+    in property <string> ask-text;
+    callback ask-yes();
+    callback ask-no();
     callback cash-confirmed();
     callback cash-cancelled();
     callback check-all();
@@ -145,6 +151,7 @@ export global Api {
 
     // ------------------------------------------------------------ certificate password
     in property <bool> password-visible;
+    in property <string> password-title;
     in property <string> password-subtitle;
     callback password-entered(string);
     callback password-cancelled();
@@ -194,5 +201,8 @@ export global Api {
     callback sync-now();
     callback sync-sign-out();
     // removing another device is confirmed in the UI first
+    // "Disconnect" another device's register (file ID)
     callback sync-remove(string);
+    // the own register's history (last events, one per line)
+    in property <string> sync-log;
 }

@@ -228,6 +228,27 @@ impl Store {
         out
     }
 
+    /// Continue as another register: its downloaded database file replaces the own receipts,
+    /// hidden payments and history (the settings stay).
+    pub fn replace_data_from(&self, src: &Path) -> Result<(), String> {
+        let db = self.db.as_ref().ok_or("database")?;
+        db.replace_data_from(src).map_err(|e| e.to_string())
+    }
+
+    pub fn has_receipts(&self) -> bool {
+        self.db.as_ref().is_some_and(|db| db.has_receipts().unwrap_or(true))
+    }
+
+    pub fn add_log(&self, text: &str) {
+        if let Some(db) = &self.db {
+            log_db("register history", db.add_log(text));
+        }
+    }
+
+    pub fn load_log(&self, n: usize) -> Vec<(String, String)> {
+        self.db.as_ref().and_then(|db| db.load_log(n).ok()).unwrap_or_default()
+    }
+
     /// Forgets the other devices' data (sign-out).
     pub fn clear_sync_dir(&self) {
         let _ = fs::remove_dir_all(self.sync_dir());

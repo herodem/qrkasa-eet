@@ -64,6 +64,17 @@ export component AppWindow inherits Window {
                 Api.cash-cancelled();
             }
         }
+        if Api.ask-text != "": ConfirmDialog {
+            width: 100%;
+            height: 100%;
+            text: Api.ask-text;
+            yes => {
+                Api.ask-yes();
+            }
+            no => {
+                Api.ask-no();
+            }
+        }
         if Api.detail-visible: ReceiptSheet {
             width: 100%;
             height: 100%;

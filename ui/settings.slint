@@ -5,7 +5,6 @@ import { ComboBox, LineEdit, ScrollView, Switch } from "std-widgets.slint";
 import { Api, Tr } from "api.slint";
 import { Theme } from "theme.slint";
 import { AppButton, ButtonKind, BusyBar, Segment, TopBar } from "widgets.slint";
-import { ConfirmDialog } from "dialogs.slint";
 
 component SectionTitle inherits VerticalLayout {
     in property <string> text;
@@ -48,10 +47,8 @@ component Field inherits VerticalLayout {
 
 export component SettingsPage inherits Rectangle {
     // device to remove (asks first)
-    property <string> remove-id;
     // export / import unfolded (folded while synchronising)
     property <bool> show-backup;
-    property <string> remove-name;
     background: Theme.background;
 
     VerticalLayout {
@@ -355,15 +352,25 @@ export component SettingsPage inherits Rectangle {
                                 wrap: word-wrap;
                             }
                         }
-                        if !device.own: AppButton {
+                        if !device.own && device.active: AppButton {
                             kind: ButtonKind.text;
-                            text: Tr.t("sync.remove");
+                            text: Tr.t("sync.disconnect");
                             enabled: !Api.sync-busy;
                             clicked => {
-                                root.remove-name = device.name;
-                                root.remove-id = device.id;
+                                Api.sync-remove(device.id);
                             }
                         }
+                    }
+                    if Api.sync-on && Api.sync-log != "": Text {
+                        text: Tr.t("sync.history");
+                        font-size: 13px;
+                        color: Theme.on-surface-variant;
+                    }
+                    if Api.sync-on && Api.sync-log != "": Text {
+                        text: Api.sync-log;
+                        font-size: 12px;
+                        color: Theme.on-surface-variant;
+                        wrap: word-wrap;
                     }
 
                     Rectangle {
@@ -420,16 +427,4 @@ export component SettingsPage inherits Rectangle {
         }
     }
 
-    if root.remove-id != "": ConfirmDialog {
-        width: 100%;
-        height: 100%;
-        text: Tr.t("sync.remove_confirm") + "\n" + root.remove-name + "\n\n" + Tr.t("sync.remove_detail");
-        yes => {
-            Api.sync-remove(root.remove-id);
-            root.remove-id = "";
-        }
-        no => {
-            root.remove-id = "";
-        }
-    }
 }

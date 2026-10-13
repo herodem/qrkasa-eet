@@ -22,6 +22,11 @@ pub fn new_install_id() -> String {
 }
 
 /// A new register ID for this device.
+/// The device's name (system settings), e.g. for the register history.
+pub fn label() -> String {
+    device_name()
+}
+
 pub fn new_register_id() -> String {
     let suffix = random_suffix();
     let name = sanitize(&device_name());

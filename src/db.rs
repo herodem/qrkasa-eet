@@ -18,7 +18,7 @@ use serde::Serialize;
 use crate::model::{Receipt, Settings};
 
 /// Current schema version; raise it and add a step to `migrate` for every change.
-pub const SCHEMA_VERSION: i32 = 2;
+pub const SCHEMA_VERSION: i32 = 3;
 
 pub struct Db {
     conn: Connection,
@@ -184,6 +184,47 @@ impl Db {
         Ok((receipts, ignored, register))
     }
 
+    /// Takes the receipts, hidden payments and history of another register's database file
+    /// (`src`, downloaded) instead of the own ones – this device continues as that register.
+    /// The settings stay this device's. Everything taken counts as not uploaded yet.
+    pub fn replace_data_from(&self, src: &Path) -> rusqlite::Result<()> {
+        // bring the file to the current schema first, so the tables match column by column
+        drop(Db::open(src)?);
+        self.conn.execute("ATTACH DATABASE ?1 AS src", params![src.to_string_lossy()])?;
+        let result = (|| {
+            let tx = self.conn.unchecked_transaction()?;
+            for table in ["receipts", "hidden_payments", "register_log"] {
+                tx.execute(&format!("DELETE FROM main.{table}"), [])?;
+                tx.execute(&format!("INSERT INTO main.{table} SELECT * FROM src.{table}"), [])?;
+            }
+            tx.execute("UPDATE main.receipts SET synced = 0", [])?;
+            tx.commit()
+        })();
+        let _ = self.conn.execute("DETACH DATABASE src", []);
+        self.saved.borrow_mut().clear();
+        result
+    }
+
+    /// Whether there is any receipt at all.
+    pub fn has_receipts(&self) -> rusqlite::Result<bool> {
+        self.conn.query_row("SELECT EXISTS (SELECT 1 FROM receipts)", [], |r| r.get(0))
+    }
+
+    // ------------------------------------------------------------ register history
+
+    /// Notes an event of this register (connected on a device, disconnected…).
+    pub fn add_log(&self, text: &str) -> rusqlite::Result<()> {
+        self.conn.execute("INSERT INTO register_log (time, text) VALUES (?1, ?2)", params![now(), text])?;
+        Ok(())
+    }
+
+    /// The last `n` events, newest first: (time RFC 3339, text).
+    pub fn load_log(&self, n: usize) -> rusqlite::Result<Vec<(String, String)>> {
+        let mut stmt = self.conn.prepare("SELECT time, text FROM register_log ORDER BY id DESC LIMIT ?1")?;
+        let rows = stmt.query_map(params![n as i64], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        rows.collect()
+    }
+
     // ------------------------------------------------------------ hidden bank payments
 
     pub fn load_hidden(&self) -> rusqlite::Result<HashSet<String>> {
@@ -256,7 +297,20 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
              COMMIT;",
         )?;
     }
-    // future changes: `if version < 3 { … PRAGMA user_version = 3; }`
+    if version < 3 {
+        // history of the register: on which device it ran, who disconnected it
+        conn.execute_batch(
+            "BEGIN;
+             CREATE TABLE register_log (
+                 id INTEGER PRIMARY KEY,
+                 time TEXT NOT NULL,
+                 text TEXT NOT NULL
+             );
+             PRAGMA user_version = 3;
+             COMMIT;",
+        )?;
+    }
+    // future changes: `if version < 4 { … PRAGMA user_version = 4; }`
     Ok(())
 }
 
