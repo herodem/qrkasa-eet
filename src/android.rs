@@ -112,7 +112,7 @@ pub fn app_ready() {
 /// After the window's first frame: `app_ready`. Renderers without a notifier get a short delay.
 pub fn ready_after_first_frame(window: &slint::Window) {
     let notifier = window.set_rendering_notifier(|state, _| {
-        if state == slint::RenderingState::AfterRendering {
+        if matches!(state, slint::RenderingState::AfterRendering) {
             app_ready();
         }
     });
