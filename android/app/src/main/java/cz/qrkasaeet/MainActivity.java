@@ -8,15 +8,20 @@ import android.os.Build;
 import android.os.Bundle;
 import android.provider.OpenableColumns;
 import android.provider.Settings;
+import com.google.android.gms.auth.api.identity.AuthorizationRequest;
+import com.google.android.gms.auth.api.identity.AuthorizationResult;
+import com.google.android.gms.auth.api.identity.Identity;
+import com.google.android.gms.common.api.Scope;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.Collections;
 
 /**
  * The app's only activity. NativeActivity loads the Rust library (see the
  * android.app.lib_name meta-data) and runs android_main; this subclass adds what needs an
  * activity: the system file picker, saving a file where the user chooses, files opened with
- * the app ("Open with") and the device name.
+ * the app ("Open with"), the device name and the Google sign-in for the synchronisation.
  *
  * Files are read here and handed to Rust through the native methods below.
  */
@@ -28,6 +33,9 @@ public class MainActivity extends NativeActivity {
 
     private static final int PICK_FILE = 0x5143;
     private static final int SAVE_FILE = 0x5144;
+    private static final int AUTHORIZE = 0x5145;
+    /** Access to the app's own hidden folder in the user's Google Drive, nothing else. */
+    private static final String DRIVE_APPDATA = "https://www.googleapis.com/auth/drive.appdata";
     /** Certificates are a few kB, backups a few MB at most; refuse anything absurdly large. */
     private static final int MAX_SIZE = 32 << 20;
 
@@ -46,6 +54,12 @@ public class MainActivity extends NativeActivity {
 
     /** A file was saved (error = null) or saving failed. Implemented in Rust. */
     private static native void nativeFileSaved(String error);
+
+    /**
+     * Result of authorizeDrive: an access token, or an error ("consent" = the user has to
+     * sign in / agree first). Implemented in Rust.
+     */
+    private static native void nativeAuthorized(String token, String error);
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -91,6 +105,39 @@ public class MainActivity extends NativeActivity {
         });
     }
 
+    /**
+     * Called from Rust (any thread): a Google access token for the Drive synchronisation.
+     * Once the user agreed it comes without any UI; `interactive` lets the account picker and
+     * the consent screen show when needed (signing in), otherwise that is an error.
+     */
+    public void authorizeDrive(boolean interactive) {
+        runOnUiThread(() -> {
+            try {
+                AuthorizationRequest request = AuthorizationRequest.builder()
+                        .setRequestedScopes(Collections.singletonList(new Scope(DRIVE_APPDATA)))
+                        .build();
+                Identity.getAuthorizationClient(this).authorize(request)
+                        .addOnSuccessListener(result -> {
+                            if (!result.hasResolution()) {
+                                nativeAuthorized(result.getAccessToken(), null);
+                            } else if (!interactive) {
+                                nativeAuthorized(null, "consent");
+                            } else {
+                                try {
+                                    startIntentSenderForResult(
+                                            result.getPendingIntent().getIntentSender(), AUTHORIZE, null, 0, 0, 0);
+                                } catch (Throwable t) {
+                                    nativeAuthorized(null, String.valueOf(t));
+                                }
+                            }
+                        })
+                        .addOnFailureListener(e -> nativeAuthorized(null, String.valueOf(e)));
+            } catch (Throwable t) {
+                nativeAuthorized(null, String.valueOf(t));
+            }
+        });
+    }
+
     /** Called from Rust (any thread): shows the system file picker. */
     public void pickFile(int purpose) {
         runOnUiThread(() -> {
@@ -112,6 +159,18 @@ public class MainActivity extends NativeActivity {
         super.onActivityResult(requestCode, resultCode, result);
         if (requestCode == PICK_FILE && resultCode == RESULT_OK && result != null && result.getData() != null) {
             deliver(pickPurpose, result.getData());
+        }
+        if (requestCode == AUTHORIZE) {
+            try {
+                if (resultCode != RESULT_OK || result == null) {
+                    nativeAuthorized(null, "cancelled");
+                } else {
+                    AuthorizationResult r = Identity.getAuthorizationClient(this).getAuthorizationResultFromIntent(result);
+                    nativeAuthorized(r.getAccessToken(), null);
+                }
+            } catch (Throwable t) {
+                nativeAuthorized(null, String.valueOf(t));
+            }
         }
         if (requestCode == SAVE_FILE) {
             byte[] data = pendingSave;

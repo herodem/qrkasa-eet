@@ -1,7 +1,8 @@
 //! Android glue between the Java `MainActivity` (android/app/src/main/java/…) and the app.
 //!
 //! * Rust → Java: [`pick_file`] (system file picker), [`save_file`] (the user chooses where),
-//!   [`device_name`].
+//!   [`device_name`], [`drive_token`] (Google sign-in, blocking).
+//! * Java → Rust: `nativeAuthorized` answers `drive_token`.
 //! * Java → Rust: `nativeFileReceived` / `nativeFileError` / `nativeFileSaved`, called when a
 //!   file was picked, the app was opened with a file, or a file was saved. They run on Java's UI thread, so the event is
 //!   queued and handed to the Slint event loop; events that arrive before the UI exists
@@ -10,7 +11,8 @@
 use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicPtr, Ordering};
-use std::sync::Mutex;
+use std::sync::{Condvar, Mutex};
+use std::time::Duration;
 
 use jni::objects::{JByteArray, JClass, JObject, JString, JValue};
 use jni::sys::jint;
@@ -105,6 +107,59 @@ pub fn device_name() -> Option<String> {
     })
     .ok()
     .flatten()
+}
+
+// ---------------------------------------------------------------- Google sign-in
+
+/// The answer to the running `drive_token` call (Java → Rust).
+static AUTH: Mutex<Option<Result<String, String>>> = Mutex::new(None);
+static AUTH_DONE: Condvar = Condvar::new();
+/// One request at a time (a sync and the sign-in must not take each other's answer).
+static AUTH_ONE: Mutex<()> = Mutex::new(());
+
+/// A Google access token for the Drive (`MainActivity.authorizeDrive`). Blocks until Java
+/// answers – call it on a background thread. `interactive` = signing in: the account picker
+/// and the consent screen may show; otherwise a missing consent is the error `"consent"`.
+pub fn drive_token(interactive: bool) -> Result<String, String> {
+    let _one = AUTH_ONE.lock().map_err(|e| e.to_string())?;
+    *AUTH.lock().map_err(|e| e.to_string())? = None;
+    crate::store::with_jni(|env| {
+        env.call_method(&activity()?, "authorizeDrive", "(Z)V", &[JValue::Bool(interactive as u8)])?;
+        Ok(())
+    })?;
+    // the user may take a while in the sign-in screens
+    let wait = Duration::from_secs(if interactive { 300 } else { 60 });
+    let guard = AUTH.lock().map_err(|e| e.to_string())?;
+    let (mut guard, _) = AUTH_DONE.wait_timeout_while(guard, wait, |r| r.is_none()).map_err(|e| e.to_string())?;
+    guard.take().unwrap_or_else(|| Err("timeout".into()))
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_cz_qrkasaeet_MainActivity_nativeAuthorized<'l>(
+    mut env: JNIEnv<'l>,
+    _class: JClass<'l>,
+    token: JString<'l>,
+    error: JString<'l>,
+) {
+    let text = |env: &mut JNIEnv<'l>, s: &JString<'l>| -> Option<String> {
+        if s.is_null() {
+            None
+        } else {
+            env.get_string(s).ok().map(Into::into)
+        }
+    };
+    let result = match (text(&mut env, &token), text(&mut env, &error)) {
+        (Some(token), _) if !token.is_empty() => Ok(token),
+        (_, Some(error)) => Err(error),
+        _ => Err("no access token".into()),
+    };
+    if let Err(e) = &result {
+        log::warn!("Google sign-in: {e}");
+    }
+    if let Ok(mut answer) = AUTH.lock() {
+        *answer = Some(result);
+    }
+    AUTH_DONE.notify_all();
 }
 
 #[unsafe(no_mangle)]

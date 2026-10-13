@@ -388,7 +388,7 @@ impl Ctrl {
         api.set_incoming(ModelRc::from(ctrl.incoming_rows.clone()));
         api.set_sync_devices(ModelRc::from(ctrl.sync_rows.clone()));
         api.set_register_filters(ModelRc::from(ctrl.filter_labels.clone()));
-        api.set_sync_available(cfg!(any(target_os = "windows", target_os = "linux", target_os = "macos")));
+        api.set_sync_available(cfg!(any(target_os = "windows", target_os = "linux", target_os = "macos", target_os = "android")));
         api.set_touch(cfg!(any(target_os = "android", target_os = "ios")));
         let names: Vec<SharedString> = LANGUAGES.iter().map(|(_, n)| SharedString::from(*n)).collect();
         api.set_languages(ModelRc::new(VecModel::from(names)));

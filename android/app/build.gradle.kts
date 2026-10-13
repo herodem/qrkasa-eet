@@ -66,6 +66,11 @@ android {
     }
 }
 
+dependencies {
+    // Google sign-in for the Drive synchronisation (AuthorizationClient)
+    implementation("com.google.android.gms:play-services-auth:21.2.0")
+}
+
 // ---------------------------------------------------------------- Rust → libqrkasa_app.so
 
 fun registerCargoTask(name: String, release: Boolean) = tasks.register<Exec>(name) {

@@ -6,6 +6,10 @@
 //! and Google redirects back to a one-off local address (`http://127.0.0.1:<port>`) the app
 //! listens on. The result is a refresh token, kept in the system's secure store; every run
 //! exchanges it for a short-lived access token.
+//!
+//! On Android Google Play services do the sign-in (account picker, consent) and hand out the
+//! access token for every run (`android::drive_token`); there is no refresh token, the stored
+//! "token" only marks that the user signed in.
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -14,13 +18,16 @@ use std::time::Duration;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use serde_json::{json, Value};
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
 use sha2::{Digest, Sha256};
 
 use super::{RemoteFile, SyncBackend, SyncError};
 
 /// OAuth client of the desktop app (Google Cloud project "QR Kasa EET"). For installed apps
 /// Google treats the secret as public; the user's consent is what protects the data.
+#[cfg_attr(target_os = "android", allow(dead_code))]
 const DESKTOP_CLIENT_ID: &str = "1068131387703-akst2dgepcq3cv4s1ejed3qnm5hn8pea.apps.googleusercontent.com";
+#[cfg_attr(target_os = "android", allow(dead_code))]
 const DESKTOP_CLIENT_SECRET: &str = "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";
 /// Android clients (debug and release key), used by the Android sign-in.
 #[allow(dead_code)]
@@ -29,8 +36,11 @@ pub const ANDROID_CLIENT_IDS: [&str; 2] = [
     "1068131387703-6a0o9a11rlmosh3vnnk8ef2cjmuiaav1.apps.googleusercontent.com",
 ];
 
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
 const AUTH_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
+#[cfg_attr(target_os = "android", allow(dead_code))]
 const TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
 const SCOPE: &str = "https://www.googleapis.com/auth/drive.appdata";
 const API: &str = "https://www.googleapis.com/drive/v3";
 const UPLOAD_API: &str = "https://www.googleapis.com/upload/drive/v3";
@@ -43,6 +53,7 @@ pub struct GoogleDrive {
 
 impl GoogleDrive {
     /// Connects with a stored refresh token.
+    #[cfg(not(target_os = "android"))]
     pub fn connect(refresh_token: &str) -> Result<GoogleDrive, SyncError> {
         let agent = agent();
         let res = agent.post(TOKEN_URL).send_form(&[
@@ -54,6 +65,14 @@ impl GoogleDrive {
         let v = json_response(res)?;
         let token = v["access_token"].as_str().ok_or_else(|| SyncError::Other("no access token".into()))?;
         Ok(GoogleDrive { agent, token: token.to_string() })
+    }
+
+    /// Android: the access token comes from Google Play services (no refresh token).
+    #[cfg(target_os = "android")]
+    pub fn connect(_signed_in: &str) -> Result<GoogleDrive, SyncError> {
+        let token = crate::android::drive_token(false)
+            .map_err(|e| if e == "consent" { SyncError::Auth(e) } else { SyncError::Other(e) })?;
+        Ok(GoogleDrive { agent: agent(), token })
     }
 
     fn auth(&self) -> String {
@@ -243,8 +262,19 @@ pub fn sign_in() -> Result<String, SyncError> {
     v["refresh_token"].as_str().map(str::to_string).ok_or_else(|| SyncError::Other("no refresh token".into()))
 }
 
-/// Phones: the sign-in comes with the next step (Android account picker, iOS web sign-in).
-#[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
+/// Android: the account picker and the consent screen of Google Play services. Returns a
+/// marker instead of a refresh token (`connect` asks for a fresh access token every run).
+#[cfg(target_os = "android")]
+pub fn sign_in() -> Result<String, SyncError> {
+    crate::android::drive_token(true).map_err(SyncError::Other)?;
+    Ok(ANDROID_SIGNED_IN.to_string())
+}
+
+#[cfg(target_os = "android")]
+const ANDROID_SIGNED_IN: &str = "android";
+
+/// iOS: not done yet (needs its own OAuth client and the system web sign-in).
+#[cfg(target_os = "ios")]
 pub fn sign_in() -> Result<String, SyncError> {
     Err(SyncError::Other("not supported on this device yet".into()))
 }
