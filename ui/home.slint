@@ -1,7 +1,7 @@
 // Main screen: amount keypad, payment buttons and today's receipts.
 // Wide windows (≥ 800 px) show the keypad and the list side by side.
 
-import { ListView, ScrollView } from "std-widgets.slint";
+import { ComboBox, ListView, ScrollView } from "std-widgets.slint";
 import { Api, Tr, ReceiptRow } from "api.slint";
 import { Theme } from "theme.slint";
 import { AppButton, ButtonKind, BusyBar, EetBadge, IconButton, KeyButton, TopBar } from "widgets.slint";
@@ -221,8 +221,24 @@ component ReceiptTile inherits Rectangle {
     }
 }
 
+// Register filter above the receipts (only with several synchronised devices).
+component RegisterFilter inherits HorizontalLayout {
+    padding-left: 16px;
+    padding-right: 16px;
+    padding-top: 8px;
+    padding-bottom: 8px;
+    ComboBox {
+        model: Api.register-filters;
+        current-index <=> Api.register-filter-index;
+        selected => {
+            Api.register-filter(self.current-index);
+        }
+    }
+}
+
 // All receipts, newest first, grouped by the day of payment.
 component TodayList inherits VerticalLayout {
+    if Api.register-filters.length > 0: RegisterFilter { }
     ListView {
         vertical-stretch: 1;
         mouse-drag-pan-enabled: Api.touch;
@@ -256,6 +272,20 @@ export component HomePage inherits Rectangle {
                     Api.check-all();
                 }
             }
+            // synchronisation now (only when it is on); after an error it opens the settings
+            if Api.sync-on: IconButton {
+                on-bar: true;
+                icon: Api.sync-error ? @image-url("icons/cloud-alert.svg") : @image-url("icons/cloud-sync.svg");
+                label: Api.sync-error ? Api.sync-status : Tr.t("sync.now");
+                enabled: !Api.sync-busy;
+                clicked => {
+                    if Api.sync-error {
+                        Api.open-settings();
+                    } else {
+                        Api.sync-now();
+                    }
+                }
+            }
             IconButton {
                 on-bar: true;
                 icon: @image-url("icons/settings.svg");
@@ -266,7 +296,7 @@ export component HomePage inherits Rectangle {
             }
         }
         BusyBar {
-            running: Api.busy;
+            running: Api.busy || Api.sync-busy;
         }
 
         if root.width >= 800px: HorizontalLayout {
@@ -293,6 +323,7 @@ export component HomePage inherits Rectangle {
                     height: 1px;
                     background: Theme.divider;
                 }
+                if Api.register-filters.length > 0: RegisterFilter { }
                 for receipt in Api.today: ReceiptTile {
                     item: receipt;
                 }

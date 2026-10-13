@@ -73,6 +73,10 @@ export global Api {
     // the result is a payout: cash only
     in property <bool> amount-negative;
     in property <[ReceiptRow]> today;
+    // register filter (empty = only one device, no filter shown) and the chosen one
+    in property <[string]> register-filters;
+    in-out property <int> register-filter-index;
+    callback register-filter(int);
     callback key(string);
     callback pay-qr();
     // "Cash" asks first: the question (empty = no dialog) and the answers
@@ -182,6 +186,8 @@ export global Api {
     in property <bool> sync-available;
     in property <bool> sync-on;
     in property <bool> sync-busy;
+    // the last synchronisation failed (e.g. the sign-in expired)
+    in property <bool> sync-error;
     in property <string> sync-status;
     in property <[SyncDeviceRow]> sync-devices;
     callback sync-sign-in();

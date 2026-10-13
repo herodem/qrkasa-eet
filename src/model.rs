@@ -178,6 +178,8 @@ pub struct Settings {
     pub sync: String,
     /// When this device joined the synchronisation (RFC 3339).
     pub sync_joined: String,
+    /// Home list filter: "" all registers, "self" this one, otherwise another register's ID.
+    pub register_filter: String,
     pub production: bool,
     /// `prefix-number/bank` or IBAN.
     pub account: String,
@@ -199,6 +201,7 @@ impl Default for Settings {
             install_id: String::new(),
             sync: String::new(),
             sync_joined: String::new(),
+            register_filter: String::new(),
             production: false,
             account: String::new(),
             recipient: String::new(),

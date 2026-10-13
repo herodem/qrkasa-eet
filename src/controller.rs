@@ -242,6 +242,19 @@ impl State {
         format!("{prefix}{seq:04}")
     }
 
+    /// Choices of the register filter: "" all, "self" this register, then the other
+    /// synchronised registers. Empty with a single device (no filter shown).
+    fn filter_keys(&self) -> Vec<String> {
+        let others: Vec<String> =
+            self.sync_devices.iter().filter(|d| !d.own && !d.name.is_empty()).map(|d| d.name.clone()).collect();
+        if others.is_empty() {
+            return Vec::new();
+        }
+        let mut keys = vec![String::new(), "self".to_string()];
+        keys.extend(others);
+        keys
+    }
+
     /// How many devices share the receipts (synchronised devices, this one included).
     fn device_count(&self) -> u32 {
         if self.settings.sync.is_empty() {
@@ -331,6 +344,7 @@ pub struct Ctrl {
     toast_timer: Timer,
     sync_timer: Timer,
     sync_rows: Rc<VecModel<SyncDeviceRow>>,
+    filter_labels: Rc<VecModel<SharedString>>,
 }
 
 impl Ctrl {
@@ -364,6 +378,7 @@ impl Ctrl {
             toast_timer: Timer::default(),
             sync_timer: Timer::default(),
             sync_rows: Rc::new(VecModel::default()),
+            filter_labels: Rc::new(VecModel::default()),
         });
         CTRL.with(|c| *c.borrow_mut() = Some(ctrl.clone()));
 
@@ -372,6 +387,7 @@ impl Ctrl {
         api.set_detail_rows(ModelRc::from(ctrl.detail_rows.clone()));
         api.set_incoming(ModelRc::from(ctrl.incoming_rows.clone()));
         api.set_sync_devices(ModelRc::from(ctrl.sync_rows.clone()));
+        api.set_register_filters(ModelRc::from(ctrl.filter_labels.clone()));
         api.set_sync_available(cfg!(any(target_os = "windows", target_os = "linux", target_os = "macos")));
         api.set_touch(cfg!(any(target_os = "android", target_os = "ios")));
         let names: Vec<SharedString> = LANGUAGES.iter().map(|(_, n)| SharedString::from(*n)).collect();
@@ -408,6 +424,8 @@ impl Ctrl {
     fn bind(self: &Rc<Self>, api: &Api) {
         let c = self.clone();
         api.on_key(move |k| c.key(&k));
+        let c = self.clone();
+        api.on_register_filter(move |i| c.register_filter(i));
         let c = self.clone();
         api.on_pay_qr(move || c.pay_qr());
         let c = self.clone();
@@ -566,6 +584,18 @@ impl Ctrl {
                 k => s.calc.key(k),
             }
         }
+        self.refresh_home();
+    }
+
+    /// A register chosen above the receipt list (index into `filter_keys`); remembered on
+    /// this device.
+    fn register_filter(&self, index: i32) {
+        {
+            let mut s = self.s.borrow_mut();
+            let Some(key) = s.filter_keys().get(index as usize).cloned() else { return };
+            s.settings.register_filter = key;
+        }
+        self.save_settings_file();
         self.refresh_home();
     }
 
@@ -2040,8 +2070,33 @@ impl Ctrl {
         let today = prague_date(Utc::now());
 
         // by the date of payment (a bank payment registered later shows on the day it arrived)
-        let mut list: Vec<&Receipt> = s.receipts.iter().chain(&s.foreign).collect();
         let own = s.receipts.as_ptr_range();
+
+        // register filter: only with several synchronised devices
+        let keys = s.filter_keys();
+        let index = keys.iter().position(|k| *k == s.settings.register_filter).unwrap_or(0);
+        let filter = keys.get(index).map(String::as_str).unwrap_or("");
+        let labels: Vec<SharedString> = keys
+            .iter()
+            .map(|k| match k.as_str() {
+                "" => i18n::t(&lang, "home.filter_all").into(),
+                "self" => i18n::t(&lang, "home.filter_self").into(),
+                name => name.into(),
+            })
+            .collect();
+        update_model(&self.filter_labels, labels);
+        api.set_register_filter_index(index as i32);
+
+        let mut list: Vec<&Receipt> = s
+            .receipts
+            .iter()
+            .chain(&s.foreign)
+            .filter(|r| match filter {
+                "" => true,
+                "self" => own.contains(&(*r as *const Receipt)),
+                name => !own.contains(&(*r as *const Receipt)) && r.register_id.as_deref() == Some(name),
+            })
+            .collect();
         list.sort_by(|a, b| b.created_at.cmp(&a.created_at));
 
         let header = |day: NaiveDate| {
@@ -2274,6 +2329,7 @@ impl Ctrl {
         let on = !s.settings.sync.is_empty();
         api.set_sync_on(on);
         api.set_sync_busy(s.sync_running);
+        api.set_sync_error(on && !s.sync_running && s.sync_status.is_some());
         let status = if let Some(text) = &s.sync_status {
             text.clone()
         } else if s.sync_running {
