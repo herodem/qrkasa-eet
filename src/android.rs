@@ -95,6 +95,32 @@ pub fn save_file(name: &str, data: &[u8]) -> Result<(), String> {
     })
 }
 
+/// Tells the activity that the first frame is drawn, so the start screen can go
+/// (`MainActivity.appReady`). Only the first call does anything.
+pub fn app_ready() {
+    use std::sync::atomic::AtomicBool;
+    static DONE: AtomicBool = AtomicBool::new(false);
+    if DONE.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let _ = crate::store::with_jni(|env| {
+        env.call_method(&activity()?, "appReady", "()V", &[])?;
+        Ok(())
+    });
+}
+
+/// After the window's first frame: `app_ready`. Renderers without a notifier get a short delay.
+pub fn ready_after_first_frame(window: &slint::Window) {
+    let notifier = window.set_rendering_notifier(|state, _| {
+        if state == slint::RenderingState::AfterRendering {
+            app_ready();
+        }
+    });
+    if notifier.is_err() {
+        slint::Timer::single_shot(Duration::from_millis(300), app_ready);
+    }
+}
+
 /// The device name from the system settings ("Galaxy A51"), else the model ("SM-A515F").
 pub fn device_name() -> Option<String> {
     crate::store::with_jni(|env| {

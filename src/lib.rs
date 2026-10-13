@@ -39,6 +39,9 @@ pub fn run() {
 fn run_with(dirs: Dirs) {
     let ui = AppWindow::new().expect("cannot create the main window");
     let ctrl = controller::Ctrl::start(&ui, Store::open(dirs));
+    // the start screen stays until the first frame is drawn (no black flash)
+    #[cfg(target_os = "android")]
+    android::ready_after_first_frame(ui.window());
     // Android: a file that arrived before the UI existed (app started by "Open with")
     #[cfg(target_os = "android")]
     android::drain();
