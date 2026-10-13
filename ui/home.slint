@@ -13,6 +13,9 @@ component Key inherits KeyButton {
 }
 
 component Register inherits VerticalLayout {
+    // space between the keys
+    property <length> gap: 8px;
+
     padding: 16px;
     spacing: 12px;
 
@@ -36,51 +39,41 @@ component Register inherits VerticalLayout {
         }
     }
 
-    GridLayout {
-        spacing: 8px;
+    // 4 × 4 keys of exactly the same size; "+" is two keys tall
+    Rectangle {
         vertical-stretch: 1;
-        Row {
-            Key { label: "7"; }
-            Key { label: "8"; }
-            Key { label: "9"; }
-            Key {
-                label: "×";
-                secondary: true;
-            }
-        }
-        Row {
-            Key { label: "4"; }
-            Key { label: "5"; }
-            Key { label: "6"; }
-            Key {
-                label: "−";
-                secondary: true;
-            }
-        }
-        Row {
-            Key { label: "1"; }
-            Key { label: "2"; }
-            Key { label: "3"; }
-            // the most used operator: twice as tall
-            Key {
-                label: "+";
-                secondary: true;
-                rowspan: 2;
-            }
-        }
-        Row {
-            Key {
-                label: "C";
-                secondary: true;
-            }
-            Key { label: "0"; }
-            KeyButton {
-                label: "⌫";
-                icon: @image-url("icons/backspace.svg");
-                secondary: true;
-                clicked => {
-                    Api.key("BS");
-                }
+        min-height: 4 * 44px + 3 * root.gap;
+        property <length> kw: (self.width - 3 * root.gap) / 4;
+        property <length> kh: (self.height - 3 * root.gap) / 4;
+
+        Key { label: "7"; x: 0 * (parent.kw + root.gap); y: 0 * (parent.kh + root.gap); width: parent.kw; height: parent.kh; }
+        Key { label: "8"; x: 1 * (parent.kw + root.gap); y: 0 * (parent.kh + root.gap); width: parent.kw; height: parent.kh; }
+        Key { label: "9"; x: 2 * (parent.kw + root.gap); y: 0 * (parent.kh + root.gap); width: parent.kw; height: parent.kh; }
+        Key { label: "×"; secondary: true; x: 3 * (parent.kw + root.gap); y: 0 * (parent.kh + root.gap); width: parent.kw; height: parent.kh; }
+
+        Key { label: "4"; x: 0 * (parent.kw + root.gap); y: 1 * (parent.kh + root.gap); width: parent.kw; height: parent.kh; }
+        Key { label: "5"; x: 1 * (parent.kw + root.gap); y: 1 * (parent.kh + root.gap); width: parent.kw; height: parent.kh; }
+        Key { label: "6"; x: 2 * (parent.kw + root.gap); y: 1 * (parent.kh + root.gap); width: parent.kw; height: parent.kh; }
+        Key { label: "−"; secondary: true; x: 3 * (parent.kw + root.gap); y: 1 * (parent.kh + root.gap); width: parent.kw; height: parent.kh; }
+
+        Key { label: "1"; x: 0 * (parent.kw + root.gap); y: 2 * (parent.kh + root.gap); width: parent.kw; height: parent.kh; }
+        Key { label: "2"; x: 1 * (parent.kw + root.gap); y: 2 * (parent.kh + root.gap); width: parent.kw; height: parent.kh; }
+        Key { label: "3"; x: 2 * (parent.kw + root.gap); y: 2 * (parent.kh + root.gap); width: parent.kw; height: parent.kh; }
+        // the most used operator: two keys tall
+        Key { label: "+"; secondary: true; x: 3 * (parent.kw + root.gap); y: 2 * (parent.kh + root.gap); width: parent.kw; height: 2 * parent.kh + root.gap; }
+
+        Key { label: "C"; secondary: true; x: 0 * (parent.kw + root.gap); y: 3 * (parent.kh + root.gap); width: parent.kw; height: parent.kh; }
+        Key { label: "0"; x: 1 * (parent.kw + root.gap); y: 3 * (parent.kh + root.gap); width: parent.kw; height: parent.kh; }
+        KeyButton {
+            label: "⌫";
+            icon: @image-url("icons/backspace.svg");
+            secondary: true;
+            x: 2 * (parent.kw + root.gap);
+            y: 3 * (parent.kh + root.gap);
+            width: parent.kw;
+            height: parent.kh;
+            clicked => {
+                Api.key("BS");
             }
         }
     }

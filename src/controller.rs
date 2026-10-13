@@ -203,6 +203,8 @@ struct State {
     last_sync: Option<(Instant, DateTime<Utc>)>,
     /// Own receipts changed since the last run.
     sync_dirty: bool,
+    /// The "add Z to the variable symbol" warning was shown after a synchronisation.
+    vs_warned: bool,
 }
 
 impl State {
@@ -240,6 +242,33 @@ impl State {
         format!("{prefix}{seq:04}")
     }
 
+    /// How many devices share the receipts (synchronised devices, this one included).
+    fn device_count(&self) -> u32 {
+        if self.settings.sync.is_empty() {
+            1
+        } else {
+            (self.sync_devices.len() as u32).max(1)
+        }
+    }
+
+    /// The device number used in the variable symbol: its own one when the template has room
+    /// for it, otherwise 0 – a series shared with the other devices (they avoid each other's
+    /// symbols after every synchronisation, but may clash in between).
+    fn vs_device(&self, t: &Template) -> u32 {
+        if self.settings.device_no < t.max_devices() {
+            self.settings.device_no
+        } else {
+            0
+        }
+    }
+
+    /// Warning when the devices cannot have their own series of variable symbols.
+    fn vs_warning(&self, t: &Template) -> Option<String> {
+        let devices = self.device_count();
+        let fits = devices <= t.max_devices() && self.settings.device_no < t.max_devices();
+        (!fits).then(|| i18n::tf(&self.lang(), "vs.devices", &[("n", &devices.max(2).to_string())]))
+    }
+
     /// A variable symbol for a new QR payment from the template in the settings: the first
     /// one that no receipt of the last 90 days (or one still waiting for its money) uses.
     /// Symbols are compared as the bank sees them (without leading zeros).
@@ -258,7 +287,7 @@ impl State {
             .collect();
         let today = prague_date(Utc::now());
         for seq in 1..=t.max_seq() {
-            let Some(vs) = t.render(today, self.settings.device_no, seq) else { break };
+            let Some(vs) = t.render(today, self.vs_device(&t), seq) else { break };
             if normalize_vs(&vs).is_some_and(|n| !taken.contains(&n)) {
                 return Ok(vs);
             }
@@ -1362,19 +1391,19 @@ impl Ctrl {
     }
 
     /// Checks a variable-symbol template: `Ok` = example and capacity, `Err` = what is wrong.
-    fn check_vs_template(&self, template: &str) -> Result<String, String> {
+    /// The example for the settings and a warning (the template is usable but the devices
+    /// share one series), or the error when the template is wrong.
+    fn check_vs_template(&self, template: &str) -> Result<(String, Option<String>), String> {
         let lang = self.lang();
-        let device = self.s.borrow().settings.device_no;
+        let s = self.s.borrow();
         let t = Template::parse(template).map_err(|e| template_error(&lang, &e))?;
-        if device >= t.max_devices() {
-            return Err(i18n::tf(&lang, "vs.device", &[("n", &device.to_string())]));
-        }
-        let example = t.render(prague_date(Utc::now()), device, 1).unwrap_or_default();
-        Ok(i18n::tf(
+        let example = t.render(prague_date(Utc::now()), s.vs_device(&t), 1).unwrap_or_default();
+        let preview = i18n::tf(
             &lang,
             "settings.vs_preview",
             &[("example", &example), ("devices", &t.max_devices().to_string()), ("max", &t.max_seq().to_string())],
-        ))
+        );
+        Ok((preview, s.vs_warning(&t)))
     }
 
     /// Typing in the template field: show the example or the error right away.
@@ -1382,9 +1411,9 @@ impl Ctrl {
         let Some(ui) = self.ui() else { return };
         let api = ui.global::<Api>();
         match self.check_vs_template(text) {
-            Ok(preview) => {
+            Ok((preview, warning)) => {
                 api.set_vs_preview(preview.into());
-                api.set_vs_error(SharedString::new());
+                api.set_vs_error(warning.unwrap_or_default().into());
             }
             Err(e) => api.set_vs_error(e.into()),
         }
@@ -1611,7 +1640,19 @@ impl Ctrl {
                     self.save_settings_file();
                 }
                 self.load_foreign();
-                if manual {
+                let warning = {
+                    let mut s = self.s.borrow_mut();
+                    let warning = Template::parse(&s.settings.vs_template).ok().and_then(|t| s.vs_warning(&t));
+                    if warning.is_some() && !s.vs_warned {
+                        s.vs_warned = true;
+                        warning
+                    } else {
+                        None
+                    }
+                };
+                if let Some(w) = warning {
+                    self.toast(&w);
+                } else if manual {
                     self.toast(&i18n::t(&lang, "sync.done"));
                 }
             }
@@ -2000,6 +2041,7 @@ impl Ctrl {
 
         // by the date of payment (a bank payment registered later shows on the day it arrived)
         let mut list: Vec<&Receipt> = s.receipts.iter().chain(&s.foreign).collect();
+        let own = s.receipts.as_ptr_range();
         list.sort_by(|a, b| b.created_at.cmp(&a.created_at));
 
         let header = |day: NaiveDate| {
@@ -2023,6 +2065,12 @@ impl Ctrl {
                 current = day;
             }
             let mut subtitle = i18n::time(r.created_at);
+            // another device's receipt: say which register issued it
+            if !own.contains(&(*r as *const Receipt)) {
+                if let Some(reg) = r.register_id.as_deref().filter(|reg| !reg.is_empty()) {
+                    subtitle += &format!(" · {reg}");
+                }
+            }
             if let Some(name) = r.payer_name.as_deref().or(r.payer_account.as_deref()) {
                 subtitle += &format!(" · {name}");
             }
@@ -2160,6 +2208,12 @@ impl Ctrl {
         if let Some(account) = &r.payer_account {
             rows.push(row("receipt.payer_account", account.clone()));
         }
+        let own = s.is_own(&r.no);
+        let mut register = r.register_id.clone().unwrap_or_else(|| s.settings.register_id.clone());
+        if !own {
+            register += &format!(" ({})", t("receipt.other_device"));
+        }
+        rows.push(row("receipt.register", register));
         if let Some(orig) = &r.refund_of {
             rows.push(row("receipt.refund_of", orig.clone()));
         }
@@ -2175,7 +2229,6 @@ impl Ctrl {
         api.set_detail_message(d.message.clone().unwrap_or_default().into());
         api.set_detail_busy(d.busy || r.eet == EetState::Sending);
         // receipts of other devices are only shown; that device takes care of them
-        let own = s.is_own(&r.no);
         api.set_detail_can_check(own && s.bank.is_some() && r.awaits_bank());
         api.set_detail_can_resend(own && r.can_resend());
         api.set_detail_can_refund(own && r.can_refund());

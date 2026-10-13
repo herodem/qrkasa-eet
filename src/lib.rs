@@ -27,6 +27,12 @@ use store::{Dirs, Store};
 
 /// Desktop and iOS entry point.
 pub fn run() {
+    // Windows: OpenGL (Slint's default renderer) freezes the window for seconds when it is
+    // maximised – use the software renderer. SLINT_BACKEND set by the user still wins.
+    #[cfg(target_os = "windows")]
+    if std::env::var_os("SLINT_BACKEND").is_none() {
+        std::env::set_var("SLINT_BACKEND", "winit-software");
+    }
     run_with(Dirs::for_platform());
 }
 
