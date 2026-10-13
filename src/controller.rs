@@ -218,6 +218,8 @@ enum Ask {
     Disconnect(String, String),
     /// Continue on this device as the disconnected register of this name.
     Switch(String),
+    /// Leaving the settings with changes in the form: save them?
+    UnsavedSettings,
 }
 
 
@@ -537,7 +539,10 @@ impl Ctrl {
         api.on_close_settings(move || c.close_settings());
         let c = self.clone();
         api.on_save_settings(move || {
-            c.save_settings(true);
+            // saved → back to the home screen; a wrong value keeps the settings open
+            if c.save_settings(true) {
+                c.leave_settings();
+            }
         });
         let c = self.clone();
         api.on_language_changed(move |i| c.language_changed(i));
@@ -1489,7 +1494,32 @@ impl Ctrl {
         }
     }
 
+    /// Back from the settings: unsaved changes in the form are offered for saving first.
     fn close_settings(&self) {
+        if self.settings_form_changed() {
+            self.ask(Ask::UnsavedSettings);
+        } else {
+            self.leave_settings();
+        }
+    }
+
+    /// A value in the settings form differs from the saved settings (the switches and
+    /// buttons that take effect at once do not count).
+    fn settings_form_changed(&self) -> bool {
+        let Some(ui) = self.ui() else { return false };
+        let api = ui.global::<Api>();
+        let s = self.s.borrow();
+        let st = &s.settings;
+        let unit = if st.unit_id == 0 { String::new() } else { st.unit_id.to_string() };
+        api.get_unit_id().trim() != unit
+            || api.get_register_id().trim() != st.register_id
+            || api.get_vs_template().trim().to_ascii_uppercase() != st.vs_template
+            || api.get_account().trim() != st.account
+            || api.get_recipient().trim() != st.recipient
+            || !api.get_fio_token().trim().is_empty()
+    }
+
+    fn leave_settings(&self) {
         if let Some(ui) = self.ui() {
             ui.global::<Api>().set_page(Page::Home);
         }
@@ -2042,6 +2072,7 @@ impl Ctrl {
                 let own = self.s.borrow().settings.register_id.clone();
                 self.tf("sync.switch_confirm", &[("name", name), ("own", &own)])
             }
+            Ask::UnsavedSettings => self.t("settings.unsaved"),
         };
         self.s.borrow_mut().ask = Some(ask);
         if let Some(ui) = self.ui() {
@@ -2054,8 +2085,11 @@ impl Ctrl {
         if let Some(ui) = self.ui() {
             ui.global::<Api>().set_ask_text(SharedString::new());
         }
-        if let (true, Some(ask)) = (yes, ask) {
-            self.run_ask(ask);
+        match (yes, ask) {
+            // "No" = discard the changes and leave
+            (false, Some(Ask::UnsavedSettings)) => self.leave_settings(),
+            (true, Some(ask)) => self.run_ask(ask),
+            _ => {}
         }
     }
 
@@ -2063,6 +2097,11 @@ impl Ctrl {
         match ask {
             Ask::Disconnect(id, name) => self.do_disconnect(id, name),
             Ask::Switch(name) => self.do_switch(name),
+            Ask::UnsavedSettings => {
+                if self.save_settings(true) {
+                    self.leave_settings();
+                }
+            }
         }
     }
 

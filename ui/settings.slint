@@ -376,13 +376,6 @@ export component SettingsPage inherits Rectangle {
                     Rectangle {
                         height: 8px;
                     }
-                    AppButton {
-                        text: Tr.t("common.save");
-                        enabled: !Api.busy;
-                        clicked => {
-                            Api.save-settings();
-                        }
-                    }
 
                     // ---------------------------------------------- export / import
                     // with synchronisation it is rarely needed: folded away
