@@ -8,8 +8,6 @@ import android.os.Build;
 import android.os.Bundle;
 import android.provider.OpenableColumns;
 import android.provider.Settings;
-import android.view.View;
-import android.view.ViewTreeObserver;
 import com.google.android.gms.auth.api.identity.AuthorizationRequest;
 import com.google.android.gms.auth.api.identity.AuthorizationResult;
 import com.google.android.gms.auth.api.identity.Identity;
@@ -43,8 +41,6 @@ public class MainActivity extends NativeActivity {
 
     /** What the picked file is for (Rust's constants in src/android.rs); "Open with" = 0. */
     private int pickPurpose;
-    /** Rust has drawn its first frame; until then the start screen stays (see onCreate). */
-    private volatile boolean ready;
     /** Content waiting for the user to choose where to save it. */
     private byte[] pendingSave;
 
@@ -68,47 +64,9 @@ public class MainActivity extends NativeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        keepStartScreen();
         if (savedInstanceState == null) {
             handleOpenWith(getIntent());
         }
-    }
-
-    /**
-     * The window would show black between the system start screen (icon on the app colour)
-     * and Rust's first frame: hold back the window's first draw – the start screen stays –
-     * until Rust calls appReady(), at most 3 s.
-     */
-    private void keepStartScreen() {
-        final View content = findViewById(android.R.id.content);
-        if (content == null) {
-            return;
-        }
-        content.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
-            @Override
-            public boolean onPreDraw() {
-                if (!ready) {
-                    return false;
-                }
-                content.getViewTreeObserver().removeOnPreDrawListener(this);
-                return true;
-            }
-        });
-        content.postDelayed(this::appReady, 3000);
-    }
-
-    /** Called from Rust (any thread) after its first frame: the start screen may go. */
-    public void appReady() {
-        runOnUiThread(() -> {
-            if (ready) {
-                return;
-            }
-            ready = true;
-            View content = findViewById(android.R.id.content);
-            if (content != null) {
-                content.invalidate();
-            }
-        });
     }
 
     /** The app is already running and a file is opened with it (launchMode singleTask). */

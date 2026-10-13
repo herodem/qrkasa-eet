@@ -95,29 +95,26 @@ pub fn save_file(name: &str, data: &[u8]) -> Result<(), String> {
     })
 }
 
-/// Tells the activity that the first frame is drawn, so the start screen can go
-/// (`MainActivity.appReady`). Only the first call does anything.
-pub fn app_ready() {
-    use std::sync::atomic::AtomicBool;
-    static DONE: AtomicBool = AtomicBool::new(false);
-    if DONE.swap(true, Ordering::AcqRel) {
-        return;
-    }
-    let _ = crate::store::with_jni(|env| {
-        env.call_method(&activity()?, "appReady", "()V", &[])?;
-        Ok(())
-    });
+/// Start-up timing in the log (`adb logcat -s qrkasa-eet`): milliseconds since `android_main`.
+pub fn startup(stage: &str) {
+    use std::sync::OnceLock;
+    use std::time::Instant;
+    static START: OnceLock<Instant> = OnceLock::new();
+    let start = START.get_or_init(Instant::now);
+    log::info!("start-up {:>5} ms  {stage}", start.elapsed().as_millis());
 }
 
-/// After the window's first frame: `app_ready`. Renderers without a notifier get a short delay.
-pub fn ready_after_first_frame(window: &slint::Window) {
+/// Logs the first drawn frame (once).
+pub fn log_first_frame(window: &slint::Window) {
+    use std::sync::atomic::AtomicBool;
+    static DONE: AtomicBool = AtomicBool::new(false);
     let notifier = window.set_rendering_notifier(|state, _| {
-        if matches!(state, slint::RenderingState::AfterRendering) {
-            app_ready();
+        if matches!(state, slint::RenderingState::AfterRendering) && !DONE.swap(true, Ordering::AcqRel) {
+            startup("first frame drawn");
         }
     });
-    if notifier.is_err() {
-        slint::Timer::single_shot(Duration::from_millis(300), app_ready);
+    if let Err(e) = notifier {
+        log::info!("start-up: no rendering notifier ({e:?})");
     }
 }
 

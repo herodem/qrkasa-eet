@@ -38,10 +38,17 @@ pub fn run() {
 
 fn run_with(dirs: Dirs) {
     let ui = AppWindow::new().expect("cannot create the main window");
-    let ctrl = controller::Ctrl::start(&ui, Store::open(dirs));
-    // the start screen stays until the first frame is drawn (no black flash)
     #[cfg(target_os = "android")]
-    android::ready_after_first_frame(ui.window());
+    {
+        android::startup("window created");
+        android::log_first_frame(ui.window());
+    }
+    let store = Store::open(dirs);
+    #[cfg(target_os = "android")]
+    android::startup("data opened");
+    let ctrl = controller::Ctrl::start(&ui, store);
+    #[cfg(target_os = "android")]
+    android::startup("controller started");
     // Android: a file that arrived before the UI existed (app started by "Open with")
     #[cfg(target_os = "android")]
     android::drain();
@@ -103,6 +110,7 @@ fn center_on_screen(ui: &AppWindow) -> bool {
 #[unsafe(no_mangle)]
 fn android_main(app: slint::android::AndroidApp) {
     // `adb logcat -s qrkasa-eet` shows these; a panic would otherwise vanish without a trace
+    android::startup("android_main");
     android_logger::init_once(
         android_logger::Config::default().with_max_level(log::LevelFilter::Info).with_tag("qrkasa-eet"),
     );
@@ -119,5 +127,6 @@ fn android_main(app: slint::android::AndroidApp) {
     };
     android::set_activity(app.activity_as_ptr());
     slint::android::init(app).expect("cannot initialise the Android backend");
+    android::startup("backend ready");
     run_with(dirs);
 }

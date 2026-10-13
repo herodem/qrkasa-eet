@@ -8,6 +8,7 @@
 //! cargo xtask build ios            Xcode build (macOS only)
 //! cargo xtask build all            everything this computer can build
 //! cargo xtask install android      build a debug APK and install it on the connected phone
+//!                                  (`--release`: an optimised build, as users get it)
 //! ```
 //! Add `--debug` for a debug build. Android needs cargo-ndk, the Android SDK/NDK and Gradle
 //! (`gradle` on PATH or `android/gradlew`); iOS needs a Mac with Xcode and XcodeGen.
@@ -29,6 +30,7 @@ fn main() {
             }
         }
         ["build", platform] => build(platform, debug),
+        ["install", "android"] if args.iter().any(|a| a == "--release") => gradle(&["installRelease"]),
         ["install", "android"] => gradle(&["installDebug"]),
         _ => usage(),
     }
@@ -36,7 +38,7 @@ fn main() {
 
 fn usage() -> ! {
     eprintln!("usage: cargo xtask build <windows|linux|macos|android|ios|all> [--debug]");
-    eprintln!("       cargo xtask install android");
+    eprintln!("       cargo xtask install android [--release]");
     exit(2)
 }
 
