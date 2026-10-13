@@ -168,6 +168,22 @@ impl Db {
         Ok(list)
     }
 
+    /// Everything a backup file brings: receipts, hidden payments and the register ID of the
+    /// device it came from (from its settings).
+    pub fn read_backup(path: &Path) -> rusqlite::Result<(Vec<Receipt>, Vec<String>, Option<String>)> {
+        let receipts = Db::read_foreign(path)?;
+        let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
+        let mut stmt = conn.prepare("SELECT tx_id FROM hidden_payments")?;
+        let ignored = stmt.query_map([], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let settings: Option<String> =
+            conn.query_row("SELECT data FROM settings WHERE id = 1", [], |r| r.get(0)).optional()?;
+        let register = settings
+            .and_then(|d| parse::<Settings>("settings", &d))
+            .map(|s| s.register_id)
+            .filter(|r| !r.is_empty());
+        Ok((receipts, ignored, register))
+    }
+
     // ------------------------------------------------------------ hidden bank payments
 
     pub fn load_hidden(&self) -> rusqlite::Result<HashSet<String>> {

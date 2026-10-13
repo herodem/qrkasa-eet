@@ -144,6 +144,8 @@ impl Receipt {
             "payment.refund"
         } else if self.refunded_by.is_some() {
             "payment.refunded"
+        } else if self.method == Method::Cash && self.payment == PaymentState::Paid && self.amount < 0 {
+            "payment.payout"
         } else if self.method == Method::Cash && self.payment == PaymentState::Paid {
             "payment.cash"
         } else {

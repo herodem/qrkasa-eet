@@ -24,6 +24,7 @@ use qk::spayd::{CzechAccount, PaymentRequest};
 use qk::Amount;
 use qrkasa_core as qk;
 
+use crate::calc::Calc;
 use crate::i18n::{self, LANGUAGES};
 use crate::model::{EetState, Method, PaymentState, Receipt, Settings};
 use crate::store::{Store, SECRET_CERT_PASSWORD, SECRET_FIO_TOKEN, SECRET_GOOGLE_TOKEN};
@@ -169,8 +170,8 @@ struct State {
     receipts: Vec<Receipt>,
     cert: Option<Arc<Certificate>>,
     bank: Option<BankConn>,
-    /// Whole crowns typed on the keypad.
-    digits: String,
+    /// What is typed on the keypad (whole crowns, `+ − ×`).
+    calc: Calc,
     /// Running settings jobs (certificate import, EET verification).
     jobs: u32,
     pay: Option<PayScreen>,
@@ -223,7 +224,7 @@ impl State {
     }
 
     fn amount(&self) -> i64 {
-        self.digits.parse::<i64>().unwrap_or(0) * 100
+        self.calc.crowns().unwrap_or(0) * 100
     }
 
     /// Next receipt number, unique for ever: `YYYYMMDD-device-sequence` (`20261012-000-0003`).
@@ -531,16 +532,9 @@ impl Ctrl {
         {
             let mut s = self.s.borrow_mut();
             match k {
-                "BS" => {
-                    s.digits.pop();
-                }
-                "C" => s.digits.clear(),
-                d if d.len() == 1 && d.as_bytes()[0].is_ascii_digit() => {
-                    if s.digits.len() < 7 && !(s.digits.is_empty() && d == "0") {
-                        s.digits.push_str(d);
-                    }
-                }
-                _ => {}
+                "BS" => s.calc.backspace(),
+                "C" => s.calc.clear(),
+                k => s.calc.key(k),
             }
         }
         self.refresh_home();
@@ -564,7 +558,7 @@ impl Ctrl {
             let bank_tx_registered = bank_tx.as_ref().map(|_| Utc::now());
             let eet = if s.settings.eet_enabled { EetState::Pending } else { EetState::Off };
             if bank_tx.is_none() {
-                s.digits.clear();
+                s.calc.clear();
             }
             let register_id = s.settings.register_id.clone();
             s.receipts.push(Receipt {
@@ -616,9 +610,10 @@ impl Ctrl {
     }
 
     /// "Cash" pressed: asks to confirm the amount first (`cash_confirmed`).
+    /// A negative amount is a payout to the customer (e.g. a returned deposit).
     fn pay_cash(&self) {
         let amount = self.s.borrow().amount();
-        if amount <= 0 {
+        if amount == 0 {
             return self.toast(&self.t("home.enter_amount"));
         }
         self.s.borrow_mut().cash_confirm = true;
@@ -631,7 +626,7 @@ impl Ctrl {
             s.cash_confirm = false;
             s.amount()
         };
-        if amount <= 0 {
+        if amount == 0 {
             return self.refresh_home();
         }
         let no = self.create_receipt(amount, Method::Cash, Utc::now(), None, None);
@@ -1751,13 +1746,10 @@ impl Ctrl {
 
     /// Saves the receipts (and hidden bank payments) into one file the user keeps.
     fn backup_export(&self) {
-        let (bytes, name) = {
-            let s = self.s.borrow();
-            let mut ignored: Vec<String> = s.ignored.iter().cloned().collect();
-            ignored.sort();
-            (crate::backup::export(&s.receipts, ignored, &s.settings.register_id), crate::backup::file_name(Utc::now()))
+        let Some((bytes, _)) = self.store.sync_snapshot() else {
+            return self.backup_saved(Some("database".into()));
         };
-        self.save_backup_file(&name, &bytes);
+        self.save_backup_file(&crate::backup::file_name(Utc::now()), &bytes);
     }
 
     #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
@@ -1765,7 +1757,7 @@ impl Ctrl {
         let Some(path) = rfd::FileDialog::new()
             .set_title(self.t("settings.backup_export"))
             .set_file_name(name)
-            .add_filter("JSON", &["json"])
+            .add_filter(self.t("backup.file_type"), &["db"])
             .save_file()
         else {
             return;
@@ -1804,7 +1796,7 @@ impl Ctrl {
     fn backup_import(&self) {
         let Some(path) = rfd::FileDialog::new()
             .set_title(self.t("settings.backup_import"))
-            .add_filter("JSON", &["json"])
+            .add_filter(self.t("backup.file_type"), &["db", "json"])
             .pick_file()
         else {
             return;
@@ -1840,7 +1832,7 @@ impl Ctrl {
     /// stay queued and are sent under the register that issued them, as a repeated send
     /// (the old device may have sent them after the backup; EET counts a sale once).
     pub fn restore_backup(&self, bytes: &[u8]) {
-        let backup = match crate::backup::parse(bytes) {
+        let backup = match crate::backup::read(bytes, &self.store.temp_path("import.db")) {
             Ok(b) => b,
             Err(e) => return self.toast(&self.tf("backup.invalid", &[("error", &e)])),
         };
@@ -2048,6 +2040,7 @@ impl Ctrl {
                 subtitle: subtitle.into(),
                 qr: r.method == Method::Qr,
                 cancelled: r.payment == PaymentState::Cancelled,
+                negative: r.amount < 0,
                 eet: match r.eet {
                     EetState::Ok => 1,
                     EetState::Sending => 2,
@@ -2063,11 +2056,24 @@ impl Ctrl {
             ..ReceiptRow::default()
         });
 
-        api.set_amount_text(i18n::money(&lang, s.amount()).into());
+        let crowns = s.calc.crowns();
+        api.set_amount_text(match crowns {
+            Some(c) => i18n::money(&lang, c * 100),
+            None => i18n::t(&lang, "home.too_large"),
+        }
+        .into());
+        api.set_amount_expr(s.calc.display().into());
+        api.set_amount_negative(crowns.is_some_and(|c| c < 0));
         api.set_cash_confirm(
             if s.cash_confirm {
-                let key = if s.settings.eet_enabled { "home.cash_confirm_eet" } else { "home.cash_confirm" };
-                i18n::tf(&lang, key, &[("amount", &i18n::money(&lang, s.amount()))])
+                let amount = s.amount();
+                let key = match (amount < 0, s.settings.eet_enabled) {
+                    (false, false) => "home.cash_confirm",
+                    (false, true) => "home.cash_confirm_eet",
+                    (true, false) => "home.payout_confirm",
+                    (true, true) => "home.payout_confirm_eet",
+                };
+                i18n::tf(&lang, key, &[("amount", &i18n::money(&lang, amount.abs()))])
             } else {
                 String::new()
             }

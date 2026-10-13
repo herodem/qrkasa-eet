@@ -81,7 +81,7 @@ public class MainActivity extends NativeActivity {
                 pendingSave = data;
                 Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
                 intent.addCategory(Intent.CATEGORY_OPENABLE);
-                intent.setType("application/json");
+                intent.setType("application/octet-stream");
                 intent.putExtra(Intent.EXTRA_TITLE, name);
                 startActivityForResult(intent, SAVE_FILE);
             } catch (Throwable t) {

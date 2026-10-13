@@ -12,6 +12,8 @@ export struct ReceiptRow {
     subtitle: string,
     qr: bool,
     cancelled: bool,
+    // negative amount (refund, payout): shown in red
+    negative: bool,
     // EET state: 0 not reported (off / cancelled), 1 reported, 2 sending, 3 error, 4 waiting
     eet: int,
 }
@@ -66,6 +68,10 @@ export global Api {
 
     // ------------------------------------------------------------ home
     in property <string> amount-text;
+    // the calculation ("800 + 2 × 150"), empty for a plain number
+    in property <string> amount-expr;
+    // the result is a payout: cash only
+    in property <bool> amount-negative;
     in property <[ReceiptRow]> today;
     callback key(string);
     callback pay-qr();

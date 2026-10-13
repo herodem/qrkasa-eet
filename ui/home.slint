@@ -16,32 +16,57 @@ component Register inherits VerticalLayout {
     padding: 16px;
     spacing: 12px;
 
-    Text {
-        text: Api.amount-text;
-        font-size: 48px;
-        font-weight: 600;
-        color: Theme.on-surface;
-        horizontal-alignment: right;
-        overflow: elide;
+    VerticalLayout {
+        spacing: 0px;
+        Text {
+            height: 26px;
+            text: Api.amount-expr;
+            font-size: 20px;
+            color: Theme.on-surface-variant;
+            horizontal-alignment: right;
+            overflow: elide;
+        }
+        Text {
+            text: Api.amount-text;
+            font-size: 48px;
+            font-weight: 600;
+            color: Api.amount-negative ? Theme.error : Theme.on-surface;
+            horizontal-alignment: right;
+            overflow: elide;
+        }
     }
 
     GridLayout {
         spacing: 8px;
         vertical-stretch: 1;
         Row {
-            Key { label: "1"; }
-            Key { label: "2"; }
-            Key { label: "3"; }
+            Key { label: "7"; }
+            Key { label: "8"; }
+            Key { label: "9"; }
+            Key {
+                label: "×";
+                secondary: true;
+            }
         }
         Row {
             Key { label: "4"; }
             Key { label: "5"; }
             Key { label: "6"; }
+            Key {
+                label: "−";
+                secondary: true;
+            }
         }
         Row {
-            Key { label: "7"; }
-            Key { label: "8"; }
-            Key { label: "9"; }
+            Key { label: "1"; }
+            Key { label: "2"; }
+            Key { label: "3"; }
+            // the most used operator: twice as tall
+            Key {
+                label: "+";
+                secondary: true;
+                rowspan: 2;
+            }
         }
         Row {
             Key {
@@ -68,6 +93,7 @@ component Register inherits VerticalLayout {
             font-size: 18px;
             icon: @image-url("icons/qr.svg");
             text: Tr.t("home.qr");
+            enabled: !Api.amount-negative;
             clicked => {
                 Api.pay-qr();
             }
@@ -78,7 +104,7 @@ component Register inherits VerticalLayout {
             font-size: 18px;
             kind: ButtonKind.outlined;
             icon: @image-url("icons/cash.svg");
-            text: Tr.t("home.cash");
+            text: Api.amount-negative ? Tr.t("home.payout") : Tr.t("home.cash");
             clicked => {
                 Api.pay-cash();
             }
@@ -138,7 +164,7 @@ component ReceiptTile inherits Rectangle {
                 text: root.item.amount;
                 font-size: 16px;
                 font-weight: 600;
-                color: root.item.cancelled ? Theme.outline : Theme.on-surface;
+                color: root.item.cancelled ? Theme.outline : root.item.negative ? Theme.error : Theme.on-surface;
                 overflow: elide;
             }
             Text {

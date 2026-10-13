@@ -182,6 +182,11 @@ impl Store {
 
     // ------------------------------------------------------------ synchronisation
 
+    /// A scratch file in the data folder.
+    pub fn temp_path(&self, name: &str) -> PathBuf {
+        self.path(name)
+    }
+
     /// Folder with the other devices' database files.
     pub fn sync_dir(&self) -> PathBuf {
         self.path("sync")
@@ -275,7 +280,7 @@ impl Store {
             .filter(|p| {
                 p.file_name()
                     .and_then(|n| n.to_str())
-                    .is_some_and(|n| n.starts_with("qrkasa-eet-backup") && n.ends_with(".json"))
+                    .is_some_and(|n| n.starts_with("qrkasa-eet-backup") && (n.ends_with(".db") || n.ends_with(".json")))
             })
             .collect();
         files.sort();

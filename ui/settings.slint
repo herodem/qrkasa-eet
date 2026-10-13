@@ -49,6 +49,8 @@ component Field inherits VerticalLayout {
 export component SettingsPage inherits Rectangle {
     // device to remove (asks first)
     property <string> remove-id;
+    // export / import unfolded (folded while synchronising)
+    property <bool> show-backup;
     property <string> remove-name;
     background: Theme.background;
 
@@ -364,34 +366,6 @@ export component SettingsPage inherits Rectangle {
                         }
                     }
 
-                    // ---------------------------------------------- backup
-                    SectionTitle {
-                        text: Tr.t("settings.backup");
-                    }
-                    Text {
-                        text: Tr.t("settings.backup_hint");
-                        font-size: 13px;
-                        color: Theme.on-surface-variant;
-                        wrap: word-wrap;
-                    }
-                    HorizontalLayout {
-                        spacing: 8px;
-                        AppButton {
-                            kind: ButtonKind.outlined;
-                            text: Tr.t("settings.backup_export");
-                            clicked => {
-                                Api.backup-export();
-                            }
-                        }
-                        AppButton {
-                            kind: ButtonKind.outlined;
-                            text: Tr.t("settings.backup_import");
-                            clicked => {
-                                Api.backup-import();
-                            }
-                        }
-                    }
-
                     Rectangle {
                         height: 8px;
                     }
@@ -400,6 +374,45 @@ export component SettingsPage inherits Rectangle {
                         enabled: !Api.busy;
                         clicked => {
                             Api.save-settings();
+                        }
+                    }
+
+                    // ---------------------------------------------- export / import
+                    // with synchronisation it is rarely needed: folded away
+                    if Api.sync-on && !root.show-backup: AppButton {
+                        kind: ButtonKind.text;
+                        text: Tr.t("settings.backup_show");
+                        clicked => {
+                            root.show-backup = true;
+                        }
+                    }
+                    if !Api.sync-on || root.show-backup: VerticalLayout {
+                        spacing: 12px;
+                        SectionTitle {
+                            text: Tr.t("settings.backup");
+                        }
+                        Text {
+                            text: Tr.t("settings.backup_hint");
+                            font-size: 13px;
+                            color: Theme.on-surface-variant;
+                            wrap: word-wrap;
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            AppButton {
+                                kind: ButtonKind.outlined;
+                                text: Tr.t("settings.backup_export");
+                                clicked => {
+                                    Api.backup-export();
+                                }
+                            }
+                            AppButton {
+                                kind: ButtonKind.outlined;
+                                text: Tr.t("settings.backup_import");
+                                clicked => {
+                                    Api.backup-import();
+                                }
+                            }
                         }
                     }
                 }
