@@ -263,9 +263,10 @@ export component HomePage inherits Rectangle {
                     Api.open-incoming();
                 }
             }
-            if Api.has-bank: IconButton {
+            // QR payments waiting for the bank, receipts not sent to EET yet (e.g. offline)
+            if Api.has-bank || Api.has-unsent: IconButton {
                 on-bar: true;
-                icon: @image-url("icons/eet-sync.svg");
+                icon: @image-url("icons/sync.svg");
                 label: Tr.t("home.check_payments");
                 enabled: !Api.busy;
                 clicked => {

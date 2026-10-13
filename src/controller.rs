@@ -2459,6 +2459,7 @@ impl Ctrl {
         .into());
         api.set_amount_expr(s.calc.display().into());
         api.set_amount_negative(crowns.is_some_and(|c| c < 0));
+        api.set_has_unsent(s.receipts.iter().any(|r| r.can_resend()));
         api.set_cash_confirm(
             if s.cash_confirm {
                 let amount = s.amount();
