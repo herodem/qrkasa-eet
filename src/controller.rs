@@ -355,6 +355,23 @@ impl Ctrl {
             settings.register_id = crate::device::new_register_id();
             store.save_settings(&settings);
         }
+        // restored from the system backup (new installation, maybe a new phone while the old
+        // one still runs): the receipts are back, but this is a new device for the
+        // synchronisation – two devices must never write the same file in the Drive
+        #[cfg(target_os = "android")]
+        {
+            if settings.backup_marker && !crate::android::marker_existed() {
+                log::info!("data restored from the system backup: new device for the synchronisation");
+                settings.install_id.clear();
+                settings.device_no = 0;
+                settings.sync.clear();
+                settings.sync_joined.clear();
+            }
+            if !settings.backup_marker {
+                settings.backup_marker = true;
+                store.save_settings(&settings);
+            }
+        }
         if settings.install_id.is_empty() {
             settings.install_id = crate::device::new_install_id();
             store.save_settings(&settings);

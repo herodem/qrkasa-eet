@@ -95,6 +95,26 @@ pub fn save_file(name: &str, data: &[u8]) -> Result<(), String> {
     })
 }
 
+/// Marker of this installation in `no_backup/`, a folder the system backup never copies.
+/// Settings that say "this installation has a marker" (`Settings::backup_marker`) without the
+/// marker being there came from the system backup – a new installation or a new phone.
+/// Call once at start, with the app's `files` folder.
+pub fn check_marker(data: &std::path::Path) {
+    let Some(no_backup) = data.parent().map(|p| p.join("no_backup")) else { return };
+    let marker = no_backup.join("installed");
+    let existed = marker.exists();
+    let _ = std::fs::create_dir_all(&no_backup);
+    let _ = std::fs::write(&marker, b"");
+    MARKER_EXISTED.store(existed, Ordering::Release);
+}
+
+static MARKER_EXISTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The installation marker was there at start (see `check_marker`).
+pub fn marker_existed() -> bool {
+    MARKER_EXISTED.load(Ordering::Acquire)
+}
+
 /// Start-up timing in the log (`adb logcat -s qrkasa-eet`): milliseconds since `android_main`.
 pub fn startup(stage: &str) {
     use std::sync::OnceLock;

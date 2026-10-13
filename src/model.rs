@@ -180,6 +180,9 @@ pub struct Settings {
     pub sync_joined: String,
     /// Home list filter: "" all registers, "self" this one, otherwise another register's ID.
     pub register_filter: String,
+    /// Android: this installation has its marker outside the system backup (see
+    /// `android::check_marker`); settings with it but no marker were restored from a backup.
+    pub backup_marker: bool,
     pub production: bool,
     /// `prefix-number/bank` or IBAN.
     pub account: String,
@@ -202,6 +205,7 @@ impl Default for Settings {
             sync: String::new(),
             sync_joined: String::new(),
             register_filter: String::new(),
+            backup_marker: false,
             production: false,
             account: String::new(),
             recipient: String::new(),

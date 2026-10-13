@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 11 and older: what the system backup (Google account) keeps. Only the database
+     (receipts, settings); never the encrypted secrets, the certificate or the copies of the
+     other devices' data. -->
+<full-backup-content>
+    <include domain="file" path="qrkasa.db" />
+</full-backup-content>

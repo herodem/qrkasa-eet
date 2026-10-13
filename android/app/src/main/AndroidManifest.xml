@@ -3,11 +3,18 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- hasFragileUserData: uninstalling offers to keep the app's data (receipts), so an
+         accidental uninstall does not lose them; a new install continues with them.
+         allowBackup + the rules in res/xml: the system backup to the Google account keeps the
+         database only (receipts, settings) – no passwords, tokens or certificate. -->
     <application
         android:label="QR Kasa EET"
         android:icon="@mipmap/ic_launcher"
         android:theme="@style/Theme.QrKasa"
-        android:allowBackup="false">
+        android:allowBackup="true"
+        android:fullBackupContent="@xml/backup_rules"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:hasFragileUserData="true">
 
         <!-- NativeActivity subclass: starts the Rust library (android_main) and adds what
              only an activity can do – file picker results, files opened with the app. -->
