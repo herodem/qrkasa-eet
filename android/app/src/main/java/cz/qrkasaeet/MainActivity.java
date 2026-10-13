@@ -1,13 +1,20 @@
 package cz.qrkasaeet;
 
+import android.app.Dialog;
 import android.app.NativeActivity;
 import android.content.Intent;
 import android.database.Cursor;
+import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.OpenableColumns;
 import android.provider.Settings;
+import android.view.Gravity;
+import android.view.Window;
+import android.view.WindowManager;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
 import com.google.android.gms.auth.api.identity.AuthorizationRequest;
 import com.google.android.gms.auth.api.identity.AuthorizationResult;
 import com.google.android.gms.auth.api.identity.Identity;
@@ -41,6 +48,8 @@ public class MainActivity extends NativeActivity {
 
     /** What the picked file is for (Rust's constants in src/android.rs); "Open with" = 0. */
     private int pickPurpose;
+    /** The logo on the app colour over the window until Rust draws its first frame. */
+    private Dialog startCover;
     /** Content waiting for the user to choose where to save it. */
     private byte[] pendingSave;
 
@@ -64,9 +73,66 @@ public class MainActivity extends NativeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        showStartCover();
         if (savedInstanceState == null) {
             handleOpenWith(getIntent());
         }
+    }
+
+    /**
+     * Between the system start screen and Rust's first frame the window would be black
+     * (Rust draws into it directly). A separate window with the same look – the logo on the
+     * app colour – covers it until Rust calls appReady(), at most 5 s.
+     */
+    private void showStartCover() {
+        try {
+            int bg = getColor(getResources().getIdentifier("app_background", "color", getPackageName()));
+            int logo = getResources().getIdentifier("ic_launcher_foreground", "mipmap", getPackageName());
+
+            ImageView image = new ImageView(this);
+            image.setImageResource(logo);
+            int size = Math.round(240 * getResources().getDisplayMetrics().density);
+            FrameLayout root = new FrameLayout(this);
+            root.setBackgroundColor(bg);
+            root.addView(image, new FrameLayout.LayoutParams(size, size, Gravity.CENTER));
+
+            Dialog cover = new Dialog(this, android.R.style.Theme_Material_NoActionBar);
+            cover.setCancelable(false);
+            cover.setContentView(root);
+            Window w = cover.getWindow();
+            if (w != null) {
+                w.setBackgroundDrawable(new ColorDrawable(bg));
+                w.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT);
+                w.setWindowAnimations(0);
+                w.setStatusBarColor(bg);
+                w.setNavigationBarColor(bg);
+            }
+            cover.show();
+            startCover = cover;
+            root.postDelayed(this::appReady, 5000);
+        } catch (Throwable ignored) {
+            // without the cover the start just shows black for a moment
+        }
+    }
+
+    /** Called from Rust (any thread) after its first frame: the cover goes. */
+    public void appReady() {
+        runOnUiThread(() -> {
+            if (startCover != null) {
+                try {
+                    startCover.dismiss();
+                } catch (Throwable ignored) {
+                    // the activity is already gone
+                }
+                startCover = null;
+            }
+        });
+    }
+
+    @Override
+    protected void onDestroy() {
+        appReady();
+        super.onDestroy();
     }
 
     /** The app is already running and a file is opened with it (launchMode singleTask). */

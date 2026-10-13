@@ -41,7 +41,7 @@ fn run_with(dirs: Dirs) {
     #[cfg(target_os = "android")]
     {
         android::startup("window created");
-        android::log_first_frame(ui.window());
+        android::after_first_frame(ui.window());
     }
     let store = Store::open(dirs);
     #[cfg(target_os = "android")]

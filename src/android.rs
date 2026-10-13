@@ -104,13 +104,18 @@ pub fn startup(stage: &str) {
     log::info!("start-up {:>5} ms  {stage}", start.elapsed().as_millis());
 }
 
-/// Logs the first drawn frame (once).
-pub fn log_first_frame(window: &slint::Window) {
+/// After the first drawn frame (once): log it and take away the start cover with the logo
+/// (`MainActivity.appReady`). Without a rendering notifier the cover goes after its timeout.
+pub fn after_first_frame(window: &slint::Window) {
     use std::sync::atomic::AtomicBool;
     static DONE: AtomicBool = AtomicBool::new(false);
     let notifier = window.set_rendering_notifier(|state, _| {
         if matches!(state, slint::RenderingState::AfterRendering) && !DONE.swap(true, Ordering::AcqRel) {
             startup("first frame drawn");
+            let _ = crate::store::with_jni(|env| {
+                env.call_method(&activity()?, "appReady", "()V", &[])?;
+                Ok(())
+            });
         }
     });
     if let Err(e) = notifier {
