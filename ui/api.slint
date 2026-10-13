@@ -21,6 +21,14 @@ export struct DetailRow {
     value: string,
 }
 
+// A device taking part in the synchronisation (settings).
+export struct SyncDeviceRow {
+    id: string,
+    name: string,
+    info: string,
+    own: bool,
+}
+
 // A bank payment that belongs to no receipt ("Bank payments" screen).
 export struct IncomingRow {
     id: string,
@@ -162,4 +170,17 @@ export global Api {
     callback remove-token();
     callback backup-export();
     callback backup-import();
+
+    // ------------------------------------------------------------ synchronisation
+    // sign-in available on this platform yet
+    in property <bool> sync-available;
+    in property <bool> sync-on;
+    in property <bool> sync-busy;
+    in property <string> sync-status;
+    in property <[SyncDeviceRow]> sync-devices;
+    callback sync-sign-in();
+    callback sync-now();
+    callback sync-sign-out();
+    // removing another device is confirmed in the UI first
+    callback sync-remove(string);
 }

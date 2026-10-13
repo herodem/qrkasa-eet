@@ -19,6 +19,7 @@ mod i18n;
 mod model;
 mod qr;
 mod store;
+mod sync;
 mod vs;
 
 use store::{Dirs, Store};

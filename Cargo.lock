@@ -4132,8 +4132,10 @@ name = "qrkasa-eet"
 version = "0.1.0"
 dependencies = [
  "android_logger",
+ "base64 0.22.1",
  "chrono",
  "chrono-tz",
+ "getrandom 0.2.17",
  "jni 0.21.1",
  "keyring",
  "log",
@@ -4144,8 +4146,10 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+ "sha2",
  "slint",
  "slint-build",
+ "ureq",
  "winresource",
 ]
 

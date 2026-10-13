@@ -26,9 +26,10 @@ use qrkasa_core as qk;
 
 use crate::i18n::{self, LANGUAGES};
 use crate::model::{EetState, Method, PaymentState, Receipt, Settings};
-use crate::store::{Store, SECRET_CERT_PASSWORD, SECRET_FIO_TOKEN};
+use crate::store::{Store, SECRET_CERT_PASSWORD, SECRET_FIO_TOKEN, SECRET_GOOGLE_TOKEN};
+use crate::sync::{self, gdrive::GoogleDrive, SyncError};
 use crate::vs::{Template, TemplateError};
-use crate::{qr, Api, AppWindow, DetailRow, IncomingRow, Page, ReceiptRow, Tr};
+use crate::{qr, Api, AppWindow, DetailRow, IncomingRow, Page, ReceiptRow, SyncDeviceRow, Tr};
 
 /// The payment screen checks the bank automatically once this long after showing the QR.
 const AUTO_CHECK_AFTER: Duration = Duration::from_secs(20);
@@ -37,6 +38,9 @@ const EET_TIMEOUT: Duration = Duration::from_secs(10);
 const INCOMING_DAYS: i64 = 89; // Fio: older than 90 days needs unlocking in internet banking
 /// A variable symbol is not given out again while a payment for it may still arrive.
 const VS_TAKEN_DAYS: i64 = 90;
+/// Synchronisation: how often the timer looks, and the longest pause without a run.
+const SYNC_TICK: Duration = Duration::from_secs(60);
+const SYNC_EVERY: Duration = Duration::from_secs(5 * 60);
 
 thread_local! {
     static CTRL: RefCell<Option<Rc<Ctrl>>> = const { RefCell::new(None) };
@@ -188,6 +192,16 @@ struct State {
     show_hidden: bool,
     /// Bank transaction IDs the user chose to hide (not sales, e.g. transfers from home).
     ignored: HashSet<String>,
+    /// Receipts of the other devices (synchronised, read-only).
+    foreign: Vec<Receipt>,
+    sync_devices: Vec<sync::Device>,
+    sync_running: bool,
+    /// Error or progress text; `None` = show the normal state.
+    sync_status: Option<String>,
+    sync_account: Option<String>,
+    last_sync: Option<(Instant, DateTime<Utc>)>,
+    /// Own receipts changed since the last run.
+    sync_dirty: bool,
 }
 
 impl State {
@@ -195,8 +209,13 @@ impl State {
         self.settings.language.clone()
     }
 
+    /// An own receipt or one of another device.
     fn receipt(&self, no: &str) -> Option<&Receipt> {
-        self.receipts.iter().find(|r| r.no == no)
+        self.receipts.iter().find(|r| r.no == no).or_else(|| self.foreign.iter().find(|r| r.no == no))
+    }
+
+    fn is_own(&self, no: &str) -> bool {
+        self.receipts.iter().any(|r| r.no == no)
     }
 
     fn receipt_mut(&mut self, no: &str) -> Option<&mut Receipt> {
@@ -232,6 +251,7 @@ impl State {
         let taken: HashSet<String> = self
             .receipts
             .iter()
+            .chain(&self.foreign)
             .filter(|r| r.created_at >= since || r.awaits_bank())
             .filter_map(|r| normalize_vs(r.vs()))
             .collect();
@@ -279,6 +299,8 @@ pub struct Ctrl {
     incoming_rows: Rc<VecModel<IncomingRow>>,
     ticker: Timer,
     toast_timer: Timer,
+    sync_timer: Timer,
+    sync_rows: Rc<VecModel<SyncDeviceRow>>,
 }
 
 impl Ctrl {
@@ -289,7 +311,12 @@ impl Ctrl {
             settings.register_id = crate::device::new_register_id();
             store.save_settings(&settings);
         }
+        if settings.install_id.is_empty() {
+            settings.install_id = crate::device::new_install_id();
+            store.save_settings(&settings);
+        }
         let receipts = store.load_receipts();
+        let foreign: Vec<Receipt> = store.foreign_receipts().into_iter().flat_map(|(_, list)| list).collect();
         let ignored = store.load_ignored();
 
         let tr = ui.global::<Tr>();
@@ -299,12 +326,14 @@ impl Ctrl {
         let ctrl = Rc::new(Ctrl {
             ui: ui.as_weak(),
             store,
-            s: RefCell::new(State { settings, receipts, ignored, ..State::default() }),
+            s: RefCell::new(State { settings, receipts, ignored, foreign, ..State::default() }),
             today: Rc::new(VecModel::default()),
             detail_rows: Rc::new(VecModel::default()),
             incoming_rows: Rc::new(VecModel::default()),
             ticker: Timer::default(),
             toast_timer: Timer::default(),
+            sync_timer: Timer::default(),
+            sync_rows: Rc::new(VecModel::default()),
         });
         CTRL.with(|c| *c.borrow_mut() = Some(ctrl.clone()));
 
@@ -312,6 +341,8 @@ impl Ctrl {
         api.set_today(ModelRc::from(ctrl.today.clone()));
         api.set_detail_rows(ModelRc::from(ctrl.detail_rows.clone()));
         api.set_incoming(ModelRc::from(ctrl.incoming_rows.clone()));
+        api.set_sync_devices(ModelRc::from(ctrl.sync_rows.clone()));
+        api.set_sync_available(cfg!(any(target_os = "windows", target_os = "linux", target_os = "macos")));
         api.set_touch(cfg!(any(target_os = "android", target_os = "ios")));
         let names: Vec<SharedString> = LANGUAGES.iter().map(|(_, n)| SharedString::from(*n)).collect();
         api.set_languages(ModelRc::new(VecModel::from(names)));
@@ -333,6 +364,8 @@ impl Ctrl {
                 },
             );
         }
+        ctrl.sync_timer.start(TimerMode::Repeated, SYNC_TICK, || with_ctrl(|c| c.sync_tick()));
+        ctrl.sync_start(false);
         ctrl.refresh_all();
         ctrl
     }
@@ -357,6 +390,14 @@ impl Ctrl {
         api.on_detail_refund(move || c.detail_refund());
         let c = self.clone();
         api.on_vs_template_edited(move |text| c.vs_template_edited(&text));
+        let c = self.clone();
+        api.on_sync_sign_in(move || c.sync_sign_in());
+        let c = self.clone();
+        api.on_sync_now(move || c.sync_start(true));
+        let c = self.clone();
+        api.on_sync_sign_out(move || c.sync_sign_out());
+        let c = self.clone();
+        api.on_sync_remove(move |id| c.sync_remove(&id));
         let c = self.clone();
         api.on_backup_export(move || c.backup_export());
         let c = self.clone();
@@ -442,6 +483,7 @@ impl Ctrl {
 
     fn save_receipts(&self) {
         self.store.save_receipts(&self.s.borrow().receipts);
+        self.s.borrow_mut().sync_dirty = true;
     }
 
     fn save_settings_file(&self) {
@@ -1491,6 +1533,220 @@ impl Ctrl {
         std::fs::read(&path).map(|b| Some((b, name))).map_err(|e| format!("{}: {e}", path.display()))
     }
 
+    // ================================================================ synchronisation
+
+    fn sync_on(&self) -> bool {
+        !self.s.borrow().settings.sync.is_empty()
+    }
+
+    /// Every minute: run when own receipts changed, or at least every few minutes to see the
+    /// other devices' sales.
+    fn sync_tick(&self) {
+        let due = {
+            let s = self.s.borrow();
+            !s.sync_running && (s.sync_dirty || s.last_sync.is_none_or(|(at, _)| at.elapsed() >= SYNC_EVERY))
+        };
+        if due && self.sync_on() {
+            self.sync_start(false);
+        }
+    }
+
+    /// One synchronisation on a background thread; `manual` = the user asked (show the result).
+    fn sync_start(&self, manual: bool) {
+        if !self.sync_on() || self.s.borrow().sync_running {
+            return;
+        }
+        let lang = self.lang();
+        let Some(refresh_token) = self.store.secret(SECRET_GOOGLE_TOKEN) else {
+            self.s.borrow_mut().sync_status = Some(i18n::t(&lang, "sync.auth"));
+            return self.refresh_settings();
+        };
+        let pending = self.store.sync_pending();
+        let Some((snapshot, taken)) = self.store.sync_snapshot() else {
+            self.s.borrow_mut().sync_status = Some(i18n::tf(&lang, "sync.error", &[("error", "database")]));
+            return self.refresh_settings();
+        };
+        let job = {
+            let mut s = self.s.borrow_mut();
+            s.sync_running = true;
+            s.sync_dirty = false;
+            sync::Job {
+                refresh_token,
+                install_id: s.settings.install_id.clone(),
+                register_id: s.settings.register_id.clone(),
+                joined: s.settings.sync_joined.clone(),
+                device_no: s.settings.device_no,
+                snapshot,
+                pending,
+                dir: self.store.sync_dir(),
+            }
+        };
+        self.refresh_settings();
+        background(
+            move || GoogleDrive::connect(&job.refresh_token).and_then(|mut drive| sync::run(&mut drive, &job)),
+            move |c, result| c.sync_finished(result, &taken, manual),
+        );
+    }
+
+    fn sync_finished(&self, result: Result<sync::Outcome, SyncError>, taken: &str, manual: bool) {
+        let lang = self.lang();
+        match result {
+            Ok(outcome) => {
+                if outcome.uploaded {
+                    self.store.mark_synced(taken);
+                }
+                let renumbered = {
+                    let mut s = self.s.borrow_mut();
+                    s.sync_running = false;
+                    s.sync_status = None;
+                    s.last_sync = Some((Instant::now(), Utc::now()));
+                    if outcome.account.is_some() {
+                        s.sync_account = outcome.account;
+                    }
+                    s.sync_devices = outcome.devices;
+                    let renumbered = s.settings.device_no != outcome.device_no;
+                    if renumbered {
+                        // another device has this number: take the one the run picked
+                        s.settings.device_no = outcome.device_no;
+                        s.sync_dirty = true;
+                    }
+                    renumbered
+                };
+                if renumbered {
+                    self.save_settings_file();
+                }
+                self.load_foreign();
+                if manual {
+                    self.toast(&i18n::t(&lang, "sync.done"));
+                }
+            }
+            Err(e) => {
+                let text = match &e {
+                    SyncError::Auth(_) => i18n::t(&lang, "sync.auth"),
+                    SyncError::Other(err) => i18n::tf(&lang, "sync.error", &[("error", err)]),
+                };
+                {
+                    let mut s = self.s.borrow_mut();
+                    s.sync_running = false;
+                    s.sync_dirty = true;
+                    s.sync_status = Some(text.clone());
+                    // try again at the next regular run, not every minute
+                    s.last_sync = Some((Instant::now(), s.last_sync.map_or_else(Utc::now, |(_, t)| t)));
+                }
+                if manual {
+                    self.toast(&text);
+                }
+            }
+        }
+        self.refresh_all();
+    }
+
+    /// Reads the other devices' downloaded files.
+    fn load_foreign(&self) {
+        let foreign: Vec<Receipt> = self.store.foreign_receipts().into_iter().flat_map(|(_, list)| list).collect();
+        self.s.borrow_mut().foreign = foreign;
+    }
+
+    /// "Sign in with Google Drive": the browser opens; the rest happens on a background thread.
+    fn sync_sign_in(&self) {
+        {
+            let mut s = self.s.borrow_mut();
+            if s.sync_running {
+                return;
+            }
+            s.sync_running = true;
+            s.sync_status = Some(i18n::t(&s.lang(), "sync.signing_in"));
+        }
+        self.refresh_settings();
+        background(sync::gdrive::sign_in, |c, result| c.signed_in(result));
+    }
+
+    fn signed_in(&self, result: Result<String, SyncError>) {
+        let lang = self.lang();
+        match result {
+            Ok(token) => {
+                self.store.set_secret(SECRET_GOOGLE_TOKEN, &token);
+                {
+                    let mut s = self.s.borrow_mut();
+                    s.sync_running = false;
+                    s.sync_status = None;
+                    s.settings.sync = "gdrive".into();
+                    if s.settings.sync_joined.is_empty() {
+                        s.settings.sync_joined = Utc::now().to_rfc3339();
+                    }
+                }
+                self.save_settings_file();
+                self.sync_start(true);
+            }
+            Err(e) => {
+                let mut s = self.s.borrow_mut();
+                s.sync_running = false;
+                s.sync_status = Some(i18n::tf(&lang, "sync.sign_in_failed", &[("error", &e.to_string())]));
+            }
+        }
+        self.refresh_settings();
+    }
+
+    /// Stops synchronising on this device. The data in the Drive stays (other devices, or a
+    /// later sign-in); the local copies of the other devices are dropped.
+    fn sync_sign_out(&self) {
+        self.store.delete_secret(SECRET_GOOGLE_TOKEN);
+        self.store.clear_sync_dir();
+        {
+            let mut s = self.s.borrow_mut();
+            s.settings.sync.clear();
+            s.foreign.clear();
+            s.sync_devices.clear();
+            s.sync_account = None;
+            s.sync_status = None;
+            s.last_sync = None;
+        }
+        self.save_settings_file();
+        self.refresh_all();
+    }
+
+    /// Removes another device (e.g. a lost phone): its receipts become this device's, then
+    /// its file is deleted from the Drive. Confirmed in the UI first.
+    fn sync_remove(&self, file_id: &str) {
+        let lang = self.lang();
+        let Some(device) = self.s.borrow().sync_devices.iter().find(|d| d.file_id == file_id && !d.own).cloned() else {
+            return;
+        };
+        let Some(token) = self.store.secret(SECRET_GOOGLE_TOKEN) else {
+            return self.toast(&i18n::t(&lang, "sync.auth"));
+        };
+        // take its receipts over first, so nothing is lost even if the deletion fails
+        let taken_over: Vec<Receipt> =
+            self.store.foreign_receipts().into_iter().filter(|(f, _)| *f == device.file_name).flat_map(|(_, l)| l).collect();
+        {
+            let mut s = self.s.borrow_mut();
+            for r in taken_over {
+                if !s.is_own(&r.no) {
+                    s.receipts.push(r);
+                }
+            }
+        }
+        self.save_receipts();
+        let id = file_id.to_string();
+        background(
+            move || GoogleDrive::connect(&token).and_then(|mut drive| sync::remove(&mut drive, &id)),
+            move |c, result| {
+                let lang = c.lang();
+                match result {
+                    Ok(()) => {
+                        let _ = std::fs::remove_file(c.store.sync_dir().join(&device.file_name));
+                        c.s.borrow_mut().sync_devices.retain(|d| d.file_id != device.file_id);
+                        c.load_foreign();
+                        c.toast(&i18n::tf(&lang, "sync.removed", &[("name", &device.name)]));
+                        c.sync_start(false);
+                    }
+                    Err(e) => c.toast(&i18n::tf(&lang, "sync.error", &[("error", &e.to_string())])),
+                }
+                c.refresh_all();
+            },
+        );
+    }
+
     // ================================================================ backup
 
     /// Saves the receipts (and hidden bank payments) into one file the user keeps.
@@ -1751,7 +2007,7 @@ impl Ctrl {
         let today = prague_date(Utc::now());
 
         // by the date of payment (a bank payment registered later shows on the day it arrived)
-        let mut list: Vec<&Receipt> = s.receipts.iter().collect();
+        let mut list: Vec<&Receipt> = s.receipts.iter().chain(&s.foreign).collect();
         list.sort_by(|a, b| b.created_at.cmp(&a.created_at));
 
         let header = |day: NaiveDate| {
@@ -1912,9 +2168,11 @@ impl Ctrl {
         api.set_detail_pok(r.pok.clone().unwrap_or_default().into());
         api.set_detail_message(d.message.clone().unwrap_or_default().into());
         api.set_detail_busy(d.busy || r.eet == EetState::Sending);
-        api.set_detail_can_check(s.bank.is_some() && r.awaits_bank());
-        api.set_detail_can_resend(r.can_resend());
-        api.set_detail_can_refund(r.can_refund());
+        // receipts of other devices are only shown; that device takes care of them
+        let own = s.is_own(&r.no);
+        api.set_detail_can_check(own && s.bank.is_some() && r.awaits_bank());
+        api.set_detail_can_resend(own && r.can_resend());
+        api.set_detail_can_refund(own && r.can_refund());
         let key = if s.settings.eet_enabled { "receipt.refund_confirm_eet" } else { "receipt.refund_confirm" };
         api.set_detail_refund_confirm(i18n::tf(&lang, key, &[("amount", &i18n::money(&lang, r.amount))]).into());
         api.set_detail_visible(true);
@@ -1952,6 +2210,46 @@ impl Ctrl {
             hint = i18n::t(&lang, "settings.cert_open_with");
         }
         api.set_import_hint(hint.into());
+
+        // synchronisation
+        let on = !s.settings.sync.is_empty();
+        api.set_sync_on(on);
+        api.set_sync_busy(s.sync_running);
+        let status = if let Some(text) = &s.sync_status {
+            text.clone()
+        } else if s.sync_running {
+            i18n::t(&lang, "sync.running")
+        } else if on {
+            let when = s.last_sync.map(|(_, t)| i18n::date_time(&lang, t)).unwrap_or_else(|| i18n::t(&lang, "sync.never"));
+            let account = s.sync_account.clone().unwrap_or_else(|| "Google".into());
+            i18n::tf(&lang, "sync.state", &[("account", &account), ("time", &when)])
+        } else {
+            i18n::t(&lang, "sync.off")
+        };
+        api.set_sync_status(status.into());
+        let rows: Vec<SyncDeviceRow> = s
+            .sync_devices
+            .iter()
+            .map(|d| {
+                let when = d
+                    .last_seen
+                    .as_deref()
+                    .and_then(|t| DateTime::parse_from_rfc3339(t).ok())
+                    .map(|t| i18n::date_time(&lang, t.with_timezone(&Utc)))
+                    .unwrap_or_else(|| i18n::t(&lang, "sync.never"));
+                let mut name = d.name.clone();
+                if d.own {
+                    name += &format!(" ({})", i18n::t(&lang, "sync.this_device"));
+                }
+                SyncDeviceRow {
+                    id: d.file_id.as_str().into(),
+                    name: name.into(),
+                    info: i18n::tf(&lang, "sync.device_info", &[("no", &d.device_no.to_string()), ("time", &when)]).into(),
+                    own: d.own,
+                }
+            })
+            .collect();
+        update_model(&self.sync_rows, rows);
     }
 
     fn refresh_incoming(&self) {

@@ -34,6 +34,11 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 chrono-tz = "0.10"
 # local database; "bundled" compiles SQLite into the app, so it is the same everywhere
 rusqlite = { version = "0.32", features = ["bundled"] }
+# synchronisation (Google Drive): HTTPS, PKCE sign-in
+ureq = { version = "2.10", default-features = false, features = ["tls"] }
+sha2 = "0.10"
+base64 = "0.22"
+getrandom = "0.2"
 
 [target.'cfg(target_os = "android")'.dependencies]
 slint = { version = "1.18", features = ["backend-android-activity-06"] }

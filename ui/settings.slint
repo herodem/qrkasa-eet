@@ -5,6 +5,7 @@ import { ComboBox, LineEdit, ScrollView, Switch } from "std-widgets.slint";
 import { Api, Tr } from "api.slint";
 import { Theme } from "theme.slint";
 import { AppButton, ButtonKind, BusyBar, Segment, TopBar } from "widgets.slint";
+import { ConfirmDialog } from "dialogs.slint";
 
 component SectionTitle inherits VerticalLayout {
     in property <string> text;
@@ -46,6 +47,9 @@ component Field inherits VerticalLayout {
 }
 
 export component SettingsPage inherits Rectangle {
+    // device to remove (asks first)
+    property <string> remove-id;
+    property <string> remove-name;
     background: Theme.background;
 
     VerticalLayout {
@@ -277,6 +281,89 @@ export component SettingsPage inherits Rectangle {
                         }
                     }
 
+                    // ---------------------------------------------- synchronisation
+                    SectionTitle {
+                        text: Tr.t("settings.sync");
+                    }
+                    Text {
+                        text: Tr.t("sync.hint");
+                        font-size: 13px;
+                        color: Theme.on-surface-variant;
+                        wrap: word-wrap;
+                    }
+                    Text {
+                        text: Api.sync-status;
+                        font-size: 14px;
+                        color: Theme.on-surface;
+                        wrap: word-wrap;
+                    }
+                    if !Api.sync-on && Api.sync-available: AppButton {
+                        kind: ButtonKind.outlined;
+                        text: Tr.t("sync.sign_in");
+                        enabled: !Api.sync-busy;
+                        clicked => {
+                            Api.sync-sign-in();
+                        }
+                    }
+                    if !Api.sync-on && !Api.sync-available: Text {
+                        text: Tr.t("sync.not_available");
+                        font-size: 13px;
+                        color: Theme.on-surface-variant;
+                        wrap: word-wrap;
+                    }
+                    if Api.sync-on: HorizontalLayout {
+                        spacing: 8px;
+                        AppButton {
+                            kind: ButtonKind.outlined;
+                            text: Tr.t("sync.now");
+                            enabled: !Api.sync-busy;
+                            clicked => {
+                                Api.sync-now();
+                            }
+                        }
+                        AppButton {
+                            kind: ButtonKind.text;
+                            text: Tr.t("sync.sign_out");
+                            enabled: !Api.sync-busy;
+                            clicked => {
+                                Api.sync-sign-out();
+                            }
+                        }
+                    }
+                    if Api.sync-on && Api.sync-devices.length > 0: Text {
+                        text: Tr.t("sync.devices");
+                        font-size: 13px;
+                        color: Theme.on-surface-variant;
+                    }
+                    for device in Api.sync-devices: HorizontalLayout {
+                        spacing: 8px;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            Text {
+                                text: device.name;
+                                font-size: 14px;
+                                color: Theme.on-surface;
+                                wrap: word-wrap;
+                            }
+                            Text {
+                                text: device.info;
+                                font-size: 12px;
+                                color: Theme.on-surface-variant;
+                                wrap: word-wrap;
+                            }
+                        }
+                        if !device.own: AppButton {
+                            kind: ButtonKind.text;
+                            text: Tr.t("sync.remove");
+                            enabled: !Api.sync-busy;
+                            clicked => {
+                                root.remove-name = device.name;
+                                root.remove-id = device.id;
+                            }
+                        }
+                    }
+
                     // ---------------------------------------------- backup
                     SectionTitle {
                         text: Tr.t("settings.backup");
@@ -317,6 +404,19 @@ export component SettingsPage inherits Rectangle {
                     }
                 }
             }
+        }
+    }
+
+    if root.remove-id != "": ConfirmDialog {
+        width: 100%;
+        height: 100%;
+        text: Tr.t("sync.remove_confirm") + "\n" + root.remove-name + "\n\n" + Tr.t("sync.remove_detail");
+        yes => {
+            Api.sync-remove(root.remove-id);
+            root.remove-id = "";
+        }
+        no => {
+            root.remove-id = "";
         }
     }
 }

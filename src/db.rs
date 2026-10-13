@@ -12,13 +12,13 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use chrono::Utc;
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 use serde::Serialize;
 
 use crate::model::{Receipt, Settings};
 
 /// Current schema version; raise it and add a step to `migrate` for every change.
-const SCHEMA_VERSION: i32 = 2;
+pub const SCHEMA_VERSION: i32 = 2;
 
 pub struct Db {
     conn: Connection,
@@ -124,6 +124,48 @@ impl Db {
             saved.insert(r.no.clone(), data);
         }
         Ok(())
+    }
+
+    // ------------------------------------------------------------ synchronisation
+
+    /// A consistent copy of the whole database in `path` (for uploading). Returns the time
+    /// it was taken: changes up to then are in the copy (see [`Db::mark_synced`]).
+    pub fn snapshot(&self, path: &Path) -> rusqlite::Result<String> {
+        let taken = now();
+        let _ = std::fs::remove_file(path);
+        self.conn.execute("VACUUM INTO ?1", params![path.to_string_lossy()])?;
+        Ok(taken)
+    }
+
+    /// Some receipt changed since the last upload.
+    pub fn sync_pending(&self) -> rusqlite::Result<bool> {
+        self.conn.query_row("SELECT EXISTS (SELECT 1 FROM receipts WHERE synced = 0)", [], |r| r.get(0))
+    }
+
+    /// The copy taken at `taken` was uploaded: what it contains is synchronised.
+    pub fn mark_synced(&self, taken: &str) -> rusqlite::Result<()> {
+        self.conn.execute("UPDATE receipts SET synced = 1 WHERE synced = 0 AND updated_at <= ?1", params![taken])?;
+        Ok(())
+    }
+
+    /// The receipts in another device's database file (read-only). A file written by a
+    /// newer version of the app is skipped.
+    pub fn read_foreign(path: &Path) -> rusqlite::Result<Vec<Receipt>> {
+        let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
+        let version: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        if version > SCHEMA_VERSION {
+            eprintln!("{} is from a newer version of the app, skipped", path.display());
+            return Ok(Vec::new());
+        }
+        let mut stmt = conn.prepare("SELECT data FROM receipts ORDER BY created_at, no")?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+        let mut list = Vec::new();
+        for row in rows {
+            if let Some(r) = parse::<Receipt>("receipt", &row?) {
+                list.push(r);
+            }
+        }
+        Ok(list)
     }
 
     // ------------------------------------------------------------ hidden bank payments

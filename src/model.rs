@@ -170,6 +170,12 @@ pub struct Settings {
     pub vs_template: String,
     /// This device's number among the devices sharing the data (`Z` in the template).
     pub device_no: u32,
+    /// Stable random ID of this installation (names its file in the shared storage).
+    pub install_id: String,
+    /// Where the data is synchronised: "" (nowhere) or "gdrive".
+    pub sync: String,
+    /// When this device joined the synchronisation (RFC 3339).
+    pub sync_joined: String,
     pub production: bool,
     /// `prefix-number/bank` or IBAN.
     pub account: String,
@@ -188,6 +194,9 @@ impl Default for Settings {
             register_id: String::new(),
             vs_template: "RRMMDDPPPP".into(),
             device_no: 0,
+            install_id: String::new(),
+            sync: String::new(),
+            sync_joined: String::new(),
             production: false,
             account: String::new(),
             recipient: String::new(),

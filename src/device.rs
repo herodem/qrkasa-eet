@@ -11,6 +11,16 @@ const MAX_LEN: usize = 20;
 /// No 0/O, 1/I – easy to read and to type.
 const CHARS: &[u8] = b"23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 
+/// A random ID for this installation (8 characters), e.g. `K7Q2M9XA`.
+pub fn new_install_id() -> String {
+    let mut buf = [0u8; 8];
+    if getrandom::getrandom(&mut buf).is_err() {
+        // practically never; the time-seeded suffix is still unique enough
+        return format!("{}{}", random_suffix(), random_suffix());
+    }
+    buf.iter().map(|b| CHARS[(*b as usize) % CHARS.len()] as char).collect()
+}
+
 /// A new register ID for this device.
 pub fn new_register_id() -> String {
     let suffix = random_suffix();

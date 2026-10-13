@@ -1,7 +1,7 @@
 // Main window. Shows one page at a time plus the overlays on top. Everything is kept
 // inside the safe area (notch, status bar and gesture bar on phones).
 
-import { Api, Tr, Page, ReceiptRow, DetailRow, IncomingRow } from "api.slint";
+import { Api, Tr, Page, ReceiptRow, DetailRow, IncomingRow, SyncDeviceRow } from "api.slint";
 import { Theme } from "theme.slint";
 import { HomePage } from "home.slint";
 import { PaymentPage } from "payment.slint";
@@ -10,7 +10,7 @@ import { IncomingPage } from "incoming.slint";
 import { ConfirmDialog, PasswordDialog, ReceiptSheet, ResultDialog, Toast } from "dialogs.slint";
 
 // generated as Rust types
-export { Api, Tr, Page, ReceiptRow, DetailRow, IncomingRow }
+export { Api, Tr, Page, ReceiptRow, DetailRow, IncomingRow, SyncDeviceRow }
 
 export component AppWindow inherits Window {
     title: "QR Kasa EET";

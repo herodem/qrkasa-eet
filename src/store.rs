@@ -21,6 +21,8 @@ use crate::model::{EetState, Receipt, Settings};
 
 pub const SECRET_CERT_PASSWORD: &str = "cert_password";
 pub const SECRET_FIO_TOKEN: &str = "fio_token";
+/// Google sign-in for the synchronisation (refresh token).
+pub const SECRET_GOOGLE_TOKEN: &str = "google_token";
 
 /// Where the app stores its data and (on phones) where the user drops the certificate.
 pub struct Dirs {
@@ -176,6 +178,54 @@ impl Store {
             Some(db) => log_db("hidden payments", db.save_hidden(ids)),
             None => log_err("ignored payments", write_json(&self.path("ignored.json"), ids)),
         }
+    }
+
+    // ------------------------------------------------------------ synchronisation
+
+    /// Folder with the other devices' database files.
+    pub fn sync_dir(&self) -> PathBuf {
+        self.path("sync")
+    }
+
+    /// The own database as bytes for uploading, with the time the copy was taken.
+    pub fn sync_snapshot(&self) -> Option<(Vec<u8>, String)> {
+        let db = self.db.as_ref()?;
+        let path = self.path("sync-upload.db");
+        let result = db.snapshot(&path).ok().and_then(|taken| fs::read(&path).ok().map(|data| (data, taken)));
+        let _ = fs::remove_file(&path);
+        result
+    }
+
+    pub fn sync_pending(&self) -> bool {
+        self.db.as_ref().is_some_and(|db| db.sync_pending().unwrap_or(true))
+    }
+
+    pub fn mark_synced(&self, taken: &str) {
+        if let Some(db) = &self.db {
+            log_db("sync state", db.mark_synced(taken));
+        }
+    }
+
+    /// Receipts of the other devices, by the file they came from.
+    pub fn foreign_receipts(&self) -> Vec<(String, Vec<Receipt>)> {
+        let Ok(entries) = fs::read_dir(self.sync_dir()) else { return Vec::new() };
+        let mut out = Vec::new();
+        for e in entries.flatten() {
+            let path = e.path();
+            if path.extension().and_then(|x| x.to_str()) != Some("db") {
+                continue;
+            }
+            match Db::read_foreign(&path) {
+                Ok(list) => out.push((e.file_name().to_string_lossy().into_owned(), list)),
+                Err(e) => eprintln!("cannot read {}: {e}", path.display()),
+            }
+        }
+        out
+    }
+
+    /// Forgets the other devices' data (sign-out).
+    pub fn clear_sync_dir(&self) {
+        let _ = fs::remove_dir_all(self.sync_dir());
     }
 
     // ------------------------------------------------------------ certificate
