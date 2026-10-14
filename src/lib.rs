@@ -52,6 +52,8 @@ fn run_with(dirs: Dirs) {
     // Android: a file that arrived before the UI existed (app started by "Open with")
     #[cfg(target_os = "android")]
     android::drain();
+    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+    repaint_when_restored(&ui);
     // The native window is created only after the event loop starts – poll briefly until it
     // exists and has its size, then center it once.
     #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
@@ -76,6 +78,33 @@ fn run_with(dirs: Dirs) {
     };
     ui.run().expect("UI event loop failed");
     drop(ctrl);
+}
+
+/// Desktop: the software renderer repaints only what changed, but a window coming back from
+/// minimised (or uncovered) may have lost its picture – the user then sees the desktop or old
+/// content until the mouse moves over parts of it. Repaint the whole window then: toggling
+/// a full-window overlay (`Api.repaint`) marks everything dirty.
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+fn repaint_when_restored(ui: &AppWindow) {
+    use slint::winit_030::winit::event::WindowEvent;
+    use slint::winit_030::{WinitWindowAccessor, EventResult};
+
+    let weak = ui.as_weak();
+    ui.window().on_winit_window_event(move |_, event| {
+        let restored = match event {
+            WindowEvent::Resized(size) => size.width > 0 && size.height > 0,
+            WindowEvent::Focused(true) | WindowEvent::Occluded(false) => true,
+            _ => false,
+        };
+        if restored {
+            if let Some(ui) = weak.upgrade() {
+                let api = ui.global::<Api>();
+                api.set_repaint(!api.get_repaint());
+                ui.window().request_redraw();
+            }
+        }
+        EventResult::Propagate
+    });
 }
 
 /// Desktop: put the window in the middle of the screen it opened on. `false` while the

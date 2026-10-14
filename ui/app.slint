@@ -111,6 +111,16 @@ export component AppWindow inherits Window {
         }
     }
 
+    // invisible layer over everything: changing it makes the renderer repaint the whole
+    // window (after it comes back from minimised, see src/lib.rs)
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        background: Api.repaint ? #00000001 : #00000000;
+    }
+
     init => {
         keys.focus();
     }
