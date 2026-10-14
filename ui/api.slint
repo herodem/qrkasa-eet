@@ -72,6 +72,8 @@ export global Api {
     in property <string> amount-text;
     // own receipts that still have to go to EET
     in property <bool> has-unsent;
+    // own QR payments still waiting for the money (and a bank to check is set)
+    in property <bool> has-waiting;
     // toggled when the window comes back from minimised: repaints all of it (src/lib.rs)
     in property <bool> repaint;
     // developer mode (debug builds with a PIN): Ctrl+Shift+D or 7 taps on the title

@@ -2521,6 +2521,12 @@ impl Ctrl {
         api.set_amount_expr(s.calc.display().into());
         api.set_amount_negative(crowns.is_some_and(|c| c < 0));
         api.set_has_unsent(s.receipts.iter().any(|r| r.can_resend()));
+        api.set_has_waiting(
+            s.bank.is_some()
+                && s.receipts
+                    .iter()
+                    .any(|r| r.method == Method::Qr && matches!(r.payment, PaymentState::Pending | PaymentState::Underpaid)),
+        );
         api.set_dev_mode(s.dev_mode);
         api.set_cash_confirm(
             if s.cash_confirm {
