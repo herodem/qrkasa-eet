@@ -19,6 +19,8 @@ fn main() {
         config = config.with_style(style.into());
     }
     println!("cargo:rerun-if-env-changed=SLINT_STYLE");
+    // developer mode PIN of debug builds (src/controller.rs, `dev_pin`)
+    println!("cargo:rerun-if-env-changed=QRKASA_DEV_PIN");
     slint_build::compile_with_config("ui/app.slint", config).expect("Slint UI failed to compile");
 
     #[cfg(windows)]

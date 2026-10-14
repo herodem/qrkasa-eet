@@ -235,6 +235,20 @@ impl Store {
         db.replace_data_from(src).map_err(|e| e.to_string())
     }
 
+    /// Developer mode only.
+    pub fn delete_receipt(&self, no: &str) {
+        if let Some(db) = &self.db {
+            log_db("receipt", db.delete_receipt(no));
+        }
+    }
+
+    /// Developer mode only.
+    pub fn delete_all_data(&self) {
+        if let Some(db) = &self.db {
+            log_db("all data", db.delete_all_data());
+        }
+    }
+
     pub fn has_receipts(&self) -> bool {
         self.db.as_ref().is_some_and(|db| db.has_receipts().unwrap_or(true))
     }

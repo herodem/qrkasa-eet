@@ -324,6 +324,13 @@ export component ReceiptSheet inherits Rectangle {
                     root.ask-refund = true;
                 }
             }
+            if !Api.detail-busy && Api.detail-can-delete: AppButton {
+                kind: ButtonKind.text;
+                text: Tr.t("dev.delete");
+                clicked => {
+                    Api.detail-delete();
+                }
+            }
             AppButton {
                 kind: ButtonKind.text;
                 text: Tr.t("common.close");

@@ -183,6 +183,7 @@ export component TopBar inherits Rectangle {
     in property <string> title;
     in property <bool> show-back;
     callback back();
+    callback title-clicked();
 
     height: 56px;
     background: Theme.bar;
@@ -199,14 +200,23 @@ export component TopBar inherits Rectangle {
                 root.back();
             }
         }
-        Text {
-            text: root.title;
-            font-size: 20px;
-            font-weight: 600;
-            color: Theme.on-bar;
-            vertical-alignment: center;
+        Rectangle {
             horizontal-stretch: 1;
-            overflow: elide;
+            Text {
+                width: 100%;
+                height: 100%;
+                text: root.title;
+                font-size: 20px;
+                font-weight: 600;
+                color: Theme.on-bar;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            TouchArea {
+                clicked => {
+                    root.title-clicked();
+                }
+            }
         }
         @children
     }

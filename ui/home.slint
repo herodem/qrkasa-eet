@@ -255,6 +255,17 @@ export component HomePage inherits Rectangle {
         TopBar {
             // desktop shows the name in the window title bar; phones have no title bar
             title: Api.touch ? Tr.t("app.title") : "";
+            title-clicked => {
+                Api.title-tapped();
+            }
+            if Api.dev-mode: AppButton {
+                kind: ButtonKind.text;
+                on-bar: true;
+                text: Tr.t("dev.exit");
+                clicked => {
+                    Api.dev-exit();
+                }
+            }
             if Api.has-bank: IconButton {
                 on-bar: true;
                 icon: @image-url("icons/bank.svg");

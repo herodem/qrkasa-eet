@@ -209,6 +209,29 @@ struct State {
     sync_claim: bool,
     /// A question waiting for Yes / No (`ask_answered`).
     ask: Option<Ask>,
+    /// The list of synchronised registers is current (a run succeeded since start / sign-in):
+    /// only then can a new register name be checked against the others.
+    devices_known: bool,
+    /// The "another register has the same name" warning was shown.
+    clash_warned: bool,
+    /// Developer mode (debug builds with a PIN only): deleting receipts and all data.
+    dev_mode: bool,
+    /// The password dialog asks for the developer PIN.
+    dev_pin_asked: bool,
+    /// Taps on the title (phones: 7 quick taps open the developer PIN).
+    title_taps: Vec<Instant>,
+    /// Something was deleted: upload the database even without changed receipts.
+    force_upload: bool,
+}
+
+/// The developer PIN, given when building a debug version (`QRKASA_DEV_PIN=… cargo run`).
+/// Release builds never have it, so they have no developer mode at all.
+fn dev_pin() -> Option<&'static str> {
+    if cfg!(debug_assertions) {
+        option_env!("QRKASA_DEV_PIN").filter(|p| !p.is_empty())
+    } else {
+        None
+    }
 }
 
 /// Actions that need a confirmation.
@@ -220,6 +243,10 @@ enum Ask {
     Switch(String),
     /// Leaving the settings with changes in the form: save them?
     UnsavedSettings,
+    /// Developer mode: delete this own receipt.
+    DeleteReceipt(String),
+    /// Developer mode: delete all receipts and sign out of the synchronisation.
+    DeleteAllData,
 }
 
 
@@ -488,6 +515,16 @@ impl Ctrl {
         api.on_ask_yes(move || c.ask_answered(true));
         let c = self.clone();
         api.on_ask_no(move || c.ask_answered(false));
+        let c = self.clone();
+        api.on_dev_shortcut(move || c.dev_shortcut());
+        let c = self.clone();
+        api.on_title_tapped(move || c.title_tapped());
+        let c = self.clone();
+        api.on_dev_exit(move || c.dev_exit());
+        let c = self.clone();
+        api.on_detail_delete(move || c.detail_delete());
+        let c = self.clone();
+        api.on_dev_delete_all(move || c.ask(Ask::DeleteAllData));
         let c = self.clone();
         api.on_backup_export(move || c.backup_export());
         let c = self.clone();
@@ -1548,6 +1585,19 @@ impl Ctrl {
         // device may continue as it (asked below, the rest is saved now)
         let mut switch_to = None;
         let mut register = api.get_register_id().trim().to_string();
+        let unchecked = {
+            let s = self.s.borrow();
+            let changed = !register.is_empty() && register != s.settings.register_id;
+            changed && !s.settings.sync.is_empty() && !s.devices_known
+        };
+        if unchecked {
+            // the other registers are not known yet (just signed in, offline…): a name could
+            // clash with one of them
+            let current = self.s.borrow().settings.register_id.clone();
+            api.set_register_id(current.into());
+            self.toast(&i18n::t(&lang, "settings.register_wait"));
+            return false;
+        }
         // Some(true) = another active register has this name, Some(false) = a disconnected one
         let (current, other_active) = {
             let s = self.s.borrow();
@@ -1713,7 +1763,7 @@ impl Ctrl {
             self.s.borrow_mut().sync_status = Some(i18n::t(&lang, "sync.auth"));
             return self.refresh_settings();
         };
-        let pending = self.store.sync_pending();
+        let pending = self.store.sync_pending() || std::mem::take(&mut self.s.borrow_mut().force_upload);
         let Some((snapshot, taken)) = self.store.sync_snapshot() else {
             self.s.borrow_mut().sync_status = Some(i18n::tf(&lang, "sync.error", &[("error", "database")]));
             return self.refresh_settings();
@@ -1749,7 +1799,15 @@ impl Ctrl {
                 if let Some(stop) = outcome.stopped {
                     return self.sync_stopped(stop);
                 }
-                self.s.borrow_mut().sync_claim = false;
+                {
+                    let mut s = self.s.borrow_mut();
+                    s.sync_claim = false;
+                    s.devices_known = true;
+                }
+                if outcome.name_clash && !std::mem::replace(&mut self.s.borrow_mut().clash_warned, true) {
+                    let name = self.s.borrow().settings.register_id.clone();
+                    self.toast(&i18n::tf(&lang, "sync.name_clash", &[("name", &name)]));
+                }
                 if outcome.uploaded {
                     self.store.mark_synced(taken);
                 }
@@ -1877,6 +1935,7 @@ impl Ctrl {
             s.settings.sync.clear();
             s.foreign.clear();
             s.sync_devices.clear();
+            s.devices_known = false;
             s.sync_account = None;
             s.sync_status = None;
             s.last_sync = None;
@@ -2036,6 +2095,8 @@ impl Ctrl {
             s.settings.sync_joined = joined;
             s.settings.register_id = name.clone();
             s.sync_dirty = true;
+            // the list of registers changed: wait for the next run before another rename
+            s.devices_known = false;
         }
         self.save_settings_file();
         if let Some((by, at)) = &sw.disconnected {
@@ -2073,6 +2134,8 @@ impl Ctrl {
                 self.tf("sync.switch_confirm", &[("name", name), ("own", &own)])
             }
             Ask::UnsavedSettings => self.t("settings.unsaved"),
+            Ask::DeleteReceipt(no) => self.tf("dev.delete_confirm", &[("no", no)]),
+            Ask::DeleteAllData => self.t("dev.delete_all_confirm"),
         };
         self.s.borrow_mut().ask = Some(ask);
         if let Some(ui) = self.ui() {
@@ -2102,7 +2165,101 @@ impl Ctrl {
                     self.leave_settings();
                 }
             }
+            Ask::DeleteReceipt(no) => self.dev_delete_receipt(&no),
+            Ask::DeleteAllData => self.dev_delete_all(),
         }
+    }
+
+    // ================================================================ developer mode
+
+    /// Ctrl+Shift+D (desktop) or 7 quick taps on the title (phones): asks for the developer
+    /// PIN. Does nothing in release builds or without a PIN given at build time.
+    fn dev_shortcut(&self) {
+        if dev_pin().is_none() || self.s.borrow().dev_mode {
+            return;
+        }
+        self.s.borrow_mut().dev_pin_asked = true;
+        if let Some(ui) = self.ui() {
+            let api = ui.global::<Api>();
+            api.set_password_title(self.t("dev.title").into());
+            api.set_password_subtitle(self.t("dev.pin").into());
+            api.set_password_visible(true);
+        }
+    }
+
+    fn title_tapped(&self) {
+        let open = {
+            let mut s = self.s.borrow_mut();
+            let now = Instant::now();
+            s.title_taps.retain(|t| now.duration_since(*t) < Duration::from_secs(3));
+            s.title_taps.push(now);
+            let open = s.title_taps.len() >= 7;
+            if open {
+                s.title_taps.clear();
+            }
+            open
+        };
+        if open {
+            self.dev_shortcut();
+        }
+    }
+
+    fn dev_pin_entered(&self, pin: &str) {
+        if dev_pin() != Some(pin) {
+            return self.toast(&self.t("dev.wrong_pin"));
+        }
+        self.s.borrow_mut().dev_mode = true;
+        self.toast(&self.t("dev.on"));
+        self.refresh_all();
+    }
+
+    fn dev_exit(&self) {
+        self.s.borrow_mut().dev_mode = false;
+        self.toast(&self.t("dev.off"));
+        self.refresh_all();
+    }
+
+    fn detail_delete(&self) {
+        let no = {
+            let s = self.s.borrow();
+            match &s.detail {
+                Some(d) if s.dev_mode && s.is_own(&d.no) => d.no.clone(),
+                _ => return,
+            }
+        };
+        self.ask(Ask::DeleteReceipt(no));
+    }
+
+    fn dev_delete_receipt(&self, no: &str) {
+        if !self.s.borrow().dev_mode {
+            return;
+        }
+        self.store.delete_receipt(no);
+        {
+            let mut s = self.s.borrow_mut();
+            s.receipts.retain(|r| r.no != no);
+            s.detail = None;
+            s.force_upload = true;
+            s.sync_dirty = true;
+        }
+        self.toast(&self.tf("dev.deleted", &[("no", no)]));
+        self.refresh_all();
+    }
+
+    fn dev_delete_all(&self) {
+        if !self.s.borrow().dev_mode {
+            return;
+        }
+        self.store.delete_all_data();
+        self.sync_sign_out();
+        {
+            let mut s = self.s.borrow_mut();
+            s.receipts.clear();
+            s.ignored.clear();
+            s.detail = None;
+        }
+        self.toast(&self.t("dev.deleted_all"));
+        self.refresh_all();
     }
 
     // ================================================================ backup
@@ -2225,6 +2382,7 @@ impl Ctrl {
 
     fn password_cancelled(&self) {
         self.s.borrow_mut().pending_p12 = None;
+        self.s.borrow_mut().dev_pin_asked = false;
         if let Some(ui) = self.ui() {
             ui.global::<Api>().set_password_visible(false);
         }
@@ -2234,6 +2392,9 @@ impl Ctrl {
     fn password_entered(&self, password: String) {
         if let Some(ui) = self.ui() {
             ui.global::<Api>().set_password_visible(false);
+        }
+        if std::mem::take(&mut self.s.borrow_mut().dev_pin_asked) {
+            return self.dev_pin_entered(password.trim());
         }
         let Some((bytes, _name)) = self.s.borrow_mut().pending_p12.take() else { return };
         self.s.borrow_mut().jobs += 1;
@@ -2460,6 +2621,7 @@ impl Ctrl {
         api.set_amount_expr(s.calc.display().into());
         api.set_amount_negative(crowns.is_some_and(|c| c < 0));
         api.set_has_unsent(s.receipts.iter().any(|r| r.can_resend()));
+        api.set_dev_mode(s.dev_mode);
         api.set_cash_confirm(
             if s.cash_confirm {
                 let amount = s.amount();
@@ -2580,6 +2742,7 @@ impl Ctrl {
         api.set_detail_can_check(own && s.bank.is_some() && r.awaits_bank());
         api.set_detail_can_resend(own && r.can_resend());
         api.set_detail_can_refund(own && r.can_refund());
+        api.set_detail_can_delete(s.dev_mode && own);
         let key = if s.settings.eet_enabled { "receipt.refund_confirm_eet" } else { "receipt.refund_confirm" };
         api.set_detail_refund_confirm(i18n::tf(&lang, key, &[("amount", &i18n::money(&lang, r.amount))]).into());
         api.set_detail_visible(true);

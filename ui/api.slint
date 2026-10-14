@@ -72,6 +72,12 @@ export global Api {
     in property <string> amount-text;
     // own receipts that still have to go to EET
     in property <bool> has-unsent;
+    // developer mode (debug builds with a PIN): Ctrl+Shift+D or 7 taps on the title
+    in property <bool> dev-mode;
+    callback dev-shortcut();
+    callback title-tapped();
+    callback dev-exit();
+    callback dev-delete-all();
     // the calculation ("800 + 2 × 150"), empty for a plain number
     in property <string> amount-expr;
     // the result is a payout: cash only
@@ -122,6 +128,9 @@ export global Api {
     in property <bool> detail-can-resend;
     // refund: a negative receipt reported to EET; the question is asked in the UI first
     in property <bool> detail-can-refund;
+    // developer mode: delete this own receipt
+    in property <bool> detail-can-delete;
+    callback detail-delete();
     in property <string> detail-refund-confirm;
     callback detail-refund();
     callback detail-check();

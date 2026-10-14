@@ -115,6 +115,8 @@ pub struct Outcome {
     pub account: Option<String>,
     /// The run stopped before touching anything: this device may not write its file.
     pub stopped: Option<Stop>,
+    /// Another active (not disconnected) register has the same name as this one.
+    pub name_clash: bool,
 }
 
 /// Why a device stops synchronising.
@@ -171,6 +173,7 @@ pub fn run(backend: &mut dyn SyncBackend, job: &Job) -> Result<Outcome, SyncErro
                 devices: Vec::new(),
                 account: None,
                 stopped: stop,
+                name_clash: false,
             });
         }
     }
@@ -250,7 +253,8 @@ pub fn run(backend: &mut dyn SyncBackend, job: &Job) -> Result<Outcome, SyncErro
         });
     }
     devices.sort_by_key(|d| d.device_no);
-    Ok(Outcome { device_no, uploaded: needs_upload, devices, account: backend.account(), stopped: None })
+    let name_clash = devices.iter().any(|d| !d.own && d.disconnected.is_none() && d.name == job.register_id);
+    Ok(Outcome { device_no, uploaded: needs_upload, devices, account: backend.account(), stopped: None, name_clash })
 }
 
 fn disconnected(f: &RemoteFile) -> Option<(String, String)> {

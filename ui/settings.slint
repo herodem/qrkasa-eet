@@ -376,6 +376,13 @@ export component SettingsPage inherits Rectangle {
                     Rectangle {
                         height: 8px;
                     }
+                    if Api.dev-mode: AppButton {
+                        kind: ButtonKind.outlined;
+                        text: Tr.t("dev.delete_all");
+                        clicked => {
+                            Api.dev-delete-all();
+                        }
+                    }
 
                     // ---------------------------------------------- export / import
                     // with synchronisation it is rarely needed: folded away

@@ -225,6 +225,21 @@ impl Db {
         rows.collect()
     }
 
+    /// Developer mode only: removes a receipt for good (normally a sale stays on record).
+    pub fn delete_receipt(&self, no: &str) -> rusqlite::Result<()> {
+        self.conn.execute("DELETE FROM receipts WHERE no = ?1", params![no])?;
+        self.saved.borrow_mut().remove(no);
+        Ok(())
+    }
+
+    /// Developer mode only: removes all receipts, hidden payments and the history (the
+    /// settings stay).
+    pub fn delete_all_data(&self) -> rusqlite::Result<()> {
+        self.conn.execute_batch("DELETE FROM receipts; DELETE FROM hidden_payments; DELETE FROM register_log;")?;
+        self.saved.borrow_mut().clear();
+        Ok(())
+    }
+
     // ------------------------------------------------------------ hidden bank payments
 
     pub fn load_hidden(&self) -> rusqlite::Result<HashSet<String>> {
