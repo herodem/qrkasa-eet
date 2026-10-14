@@ -24,7 +24,7 @@ use crate::controller;
 pub const PICK_CERT: i32 = 0;
 
 enum Event {
-    File(i32, Vec<u8>, String),
+    File(Vec<u8>, String),
     Error(String),
     /// A file was saved (`None`) or saving failed.
     Saved(Option<String>),
@@ -54,7 +54,7 @@ pub fn drain() {
     loop {
         let Some(event) = EVENTS.lock().ok().and_then(|mut q| q.pop_front()) else { break };
         controller::with_ctrl(|c| match event {
-            Event::File(_, bytes, name) => c.ask_cert_password(bytes, name),
+            Event::File(bytes, name) => c.ask_cert_password(bytes, name),
             Event::Error(msg) => c.toast(&msg),
             Event::Saved(error) => c.backup_saved(error),
         });
@@ -212,13 +212,13 @@ pub extern "system" fn Java_cz_qrkasaeet_MainActivity_nativeAuthorized<'l>(
 pub extern "system" fn Java_cz_qrkasaeet_MainActivity_nativeFileReceived<'l>(
     mut env: JNIEnv<'l>,
     _class: JClass<'l>,
-    purpose: jint,
+    _purpose: jint,
     data: JByteArray<'l>,
     name: JString<'l>,
 ) {
     let bytes = env.convert_byte_array(&data).unwrap_or_default();
     let name: String = env.get_string(&name).map(Into::into).unwrap_or_else(|_| "certificate.p12".into());
-    push(Event::File(purpose, bytes, name));
+    push(Event::File(bytes, name));
 }
 
 #[unsafe(no_mangle)]
