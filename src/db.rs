@@ -168,43 +168,6 @@ impl Db {
         Ok(list)
     }
 
-    /// Everything a backup file brings: receipts, hidden payments and the register ID of the
-    /// device it came from (from its settings).
-    pub fn read_backup(path: &Path) -> rusqlite::Result<(Vec<Receipt>, Vec<String>, Option<String>)> {
-        let receipts = Db::read_foreign(path)?;
-        let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
-        let mut stmt = conn.prepare("SELECT tx_id FROM hidden_payments")?;
-        let ignored = stmt.query_map([], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
-        let settings: Option<String> =
-            conn.query_row("SELECT data FROM settings WHERE id = 1", [], |r| r.get(0)).optional()?;
-        let register = settings
-            .and_then(|d| parse::<Settings>("settings", &d))
-            .map(|s| s.register_id)
-            .filter(|r| !r.is_empty());
-        Ok((receipts, ignored, register))
-    }
-
-    /// Takes the receipts, hidden payments and history of another register's database file
-    /// (`src`, downloaded) instead of the own ones – this device continues as that register.
-    /// The settings stay this device's. Everything taken counts as not uploaded yet.
-    pub fn replace_data_from(&self, src: &Path) -> rusqlite::Result<()> {
-        // bring the file to the current schema first, so the tables match column by column
-        drop(Db::open(src)?);
-        self.conn.execute("ATTACH DATABASE ?1 AS src", params![src.to_string_lossy()])?;
-        let result = (|| {
-            let tx = self.conn.unchecked_transaction()?;
-            for table in ["receipts", "hidden_payments", "register_log"] {
-                tx.execute(&format!("DELETE FROM main.{table}"), [])?;
-                tx.execute(&format!("INSERT INTO main.{table} SELECT * FROM src.{table}"), [])?;
-            }
-            tx.execute("UPDATE main.receipts SET synced = 0", [])?;
-            tx.commit()
-        })();
-        let _ = self.conn.execute("DETACH DATABASE src", []);
-        self.saved.borrow_mut().clear();
-        result
-    }
-
     /// Whether there is any receipt at all.
     pub fn has_receipts(&self) -> rusqlite::Result<bool> {
         self.conn.query_row("SELECT EXISTS (SELECT 1 FROM receipts)", [], |r| r.get(0))

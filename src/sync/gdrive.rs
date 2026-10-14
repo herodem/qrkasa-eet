@@ -132,12 +132,6 @@ impl SyncBackend for GoogleDrive {
         Ok(data)
     }
 
-    fn delete(&mut self, id: &str) -> Result<(), SyncError> {
-        let url = format!("{API}/files/{id}");
-        self.agent.delete(&url).set("Authorization", &self.auth()).call().map_err(http_error)?;
-        Ok(())
-    }
-
     fn set_props(&mut self, id: &str, props: &HashMap<String, String>) -> Result<(), SyncError> {
         let url = format!("{API}/files/{id}?fields=id");
         let body = json!({ "appProperties": props }).to_string();

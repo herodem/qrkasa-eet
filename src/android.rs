@@ -20,9 +20,8 @@ use jni::JNIEnv;
 
 use crate::controller;
 
-/// What a picked file is for (`MainActivity.pickFile`); "Open with" is always a certificate.
+/// What a picked file is for (`MainActivity.pickFile`); only certificates are picked now.
 pub const PICK_CERT: i32 = 0;
-pub const PICK_BACKUP: i32 = 1;
 
 enum Event {
     File(i32, Vec<u8>, String),
@@ -55,7 +54,6 @@ pub fn drain() {
     loop {
         let Some(event) = EVENTS.lock().ok().and_then(|mut q| q.pop_front()) else { break };
         controller::with_ctrl(|c| match event {
-            Event::File(PICK_BACKUP, bytes, _) => c.restore_backup(&bytes),
             Event::File(_, bytes, name) => c.ask_cert_password(bytes, name),
             Event::Error(msg) => c.toast(&msg),
             Event::Saved(error) => c.backup_saved(error),

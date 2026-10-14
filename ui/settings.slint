@@ -352,6 +352,13 @@ export component SettingsPage inherits Rectangle {
                                 wrap: word-wrap;
                             }
                         }
+                        AppButton {
+                            kind: ButtonKind.text;
+                            text: Tr.t("settings.backup_one");
+                            clicked => {
+                                Api.sync-backup(device.id);
+                            }
+                        }
                         if !device.own && device.active: AppButton {
                             kind: ButtonKind.text;
                             text: Tr.t("sync.disconnect");
@@ -405,19 +412,12 @@ export component SettingsPage inherits Rectangle {
                             wrap: word-wrap;
                         }
                         HorizontalLayout {
-                            spacing: 8px;
+                            alignment: start;
                             AppButton {
                                 kind: ButtonKind.outlined;
-                                text: Tr.t("settings.backup_export");
+                                text: Api.sync-devices.length > 1 ? Tr.t("settings.backup_all") : Tr.t("settings.backup_export");
                                 clicked => {
                                     Api.backup-export();
-                                }
-                            }
-                            AppButton {
-                                kind: ButtonKind.outlined;
-                                text: Tr.t("settings.backup_import");
-                                clicked => {
-                                    Api.backup-import();
                                 }
                             }
                         }

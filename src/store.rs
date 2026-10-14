@@ -228,13 +228,6 @@ impl Store {
         out
     }
 
-    /// Continue as another register: its downloaded database file replaces the own receipts,
-    /// hidden payments and history (the settings stay).
-    pub fn replace_data_from(&self, src: &Path) -> Result<(), String> {
-        let db = self.db.as_ref().ok_or("database")?;
-        db.replace_data_from(src).map_err(|e| e.to_string())
-    }
-
     /// Developer mode only.
     pub fn delete_receipt(&self, no: &str) {
         if let Some(db) = &self.db {
@@ -303,23 +296,6 @@ impl Store {
             .collect();
         files.sort();
         files.into_iter().next()
-    }
-
-    /// iOS: the newest backup (`qrkasa-eet-backup-*.json`) in the import folder.
-    #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
-    pub fn find_backup_file(&self) -> Option<PathBuf> {
-        let dir = self.import_dir()?;
-        let mut files: Vec<PathBuf> = fs::read_dir(dir)
-            .ok()?
-            .filter_map(|e| e.ok().map(|e| e.path()))
-            .filter(|p| {
-                p.file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(|n| n.starts_with("qrkasa-eet-backup") && (n.ends_with(".db") || n.ends_with(".json")))
-            })
-            .collect();
-        files.sort();
-        files.pop()
     }
 
     // ------------------------------------------------------------ secrets

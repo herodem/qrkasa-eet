@@ -8,10 +8,11 @@
 //!
 //! A device's file belongs to a register (its name is stored with the file). A register can
 //! be *disconnected* from another device (lost phone): its file stays, everyone still sees its
-//! receipts, and the device stops synchronising when it finds out. A device can then continue
-//! *as* a disconnected register ([`switch`]): it takes that register's data and file over.
-//! The installation writing a file is stored with it too, so the old device – if it shows up
-//! again – never writes into a file someone else took over.
+//! receipts, and the device stops synchronising when it finds out. Signing in again on that
+//! same device connects the register again. Nobody else ever writes a register's file or
+//! takes its receipts over, so the data of two registers never mix. The installation writing
+//! a file is stored with it too, so a copy of the app data on another installation (system
+//! backup) never writes into the original's file.
 //!
 //! The storage is behind [`SyncBackend`]; Google Drive (the app's hidden folder in the user's
 //! own Drive) is the first one, iCloud and a server can follow. A run ([`run`]) is plain
@@ -49,7 +50,6 @@ pub trait SyncBackend {
         data: &[u8],
     ) -> Result<RemoteFile, SyncError>;
     fn download(&mut self, id: &str) -> Result<Vec<u8>, SyncError>;
-    fn delete(&mut self, id: &str) -> Result<(), SyncError>;
     /// Changes only the given properties of a file (others stay).
     fn set_props(&mut self, id: &str, props: &HashMap<String, String>) -> Result<(), SyncError>;
     /// The account the data belongs to (shown in the settings), if the storage tells.
@@ -124,7 +124,7 @@ pub struct Outcome {
 pub enum Stop {
     /// Another device disconnected this register: by whom, when (RFC 3339).
     Disconnected { by: String, at: String },
-    /// Another installation continues as this register.
+    /// Another installation writes this register's file (a copy of this app's data).
     Taken,
 }
 
@@ -277,66 +277,6 @@ pub fn disconnect(backend: &mut dyn SyncBackend, file_id: &str, by: &str) -> Res
     backend.set_props(file_id, &disconnect_props(by))
 }
 
-/// What continuing as another register brings: its file and its database.
-pub struct Switched {
-    pub file: RemoteFile,
-    pub data: Vec<u8>,
-    /// Who disconnected it and when.
-    pub disconnected: Option<(String, String)>,
-}
-
-/// Continue as the disconnected register `target` (its name): downloads its database and
-/// becomes its writer, and disconnects the own register – or deletes the own file when it
-/// holds no receipts (a new installation). The caller then takes the data over and uploads as
-/// that register.
-pub fn switch(
-    backend: &mut dyn SyncBackend,
-    install_id: &str,
-    instance: &str,
-    own_empty: bool,
-    target: &str,
-    by: &str,
-) -> Result<Switched, SyncError> {
-    let files: Vec<RemoteFile> = backend.list()?.into_iter().filter(|f| is_device_file(&f.name)).collect();
-    let own_name = own_file_name(install_id);
-    let file = files
-        .iter()
-        .find(|f| f.name != own_name && f.props.get(PROP_NAME).map(String::as_str) == Some(target))
-        .cloned()
-        .ok_or_else(|| SyncError::Other(format!("{target}: not found")))?;
-    let Some(disconnected) = disconnected(&file) else {
-        return Err(SyncError::Other(format!("{target}: still active")));
-    };
-    let data = backend.download(&file.id)?;
-    // from now on this installation is the register's writer (the old device stops for good)
-    let claim = HashMap::from([
-        (PROP_INSTANCE.to_string(), instance.to_string()),
-        (PROP_STATE.to_string(), String::new()),
-    ]);
-    backend.set_props(&file.id, &claim)?;
-    if let Some(own) = files.iter().find(|f| f.name == own_name) {
-        if own_empty {
-            backend.delete(&own.id)?;
-        } else {
-            backend.set_props(&own.id, &disconnect_props(by))?;
-        }
-    }
-    Ok(Switched { file, data, disconnected: Some(disconnected) })
-}
-
-/// The install ID of a device file (`device-<id>.db`).
-pub fn install_id_of(file_name: &str) -> Option<&str> {
-    file_name.strip_prefix("device-")?.strip_suffix(".db")
-}
-
-/// The device number and join time stored with a file.
-pub fn number_and_joined(f: &RemoteFile) -> (u32, String) {
-    (
-        f.props.get(PROP_NO).and_then(|n| n.parse().ok()).unwrap_or(0),
-        f.props.get(PROP_JOINED).cloned().unwrap_or_default(),
-    )
-}
-
 fn write_file(path: &Path, data: &[u8]) -> Result<(), SyncError> {
     let tmp = path.with_extension("part");
     fs::write(&tmp, data).and_then(|_| fs::rename(&tmp, path)).map_err(|e| SyncError::Other(e.to_string()))
@@ -386,10 +326,6 @@ mod tests {
         fn download(&mut self, id: &str) -> Result<Vec<u8>, SyncError> {
             self.downloads += 1;
             Ok(self.files.iter().find(|(f, _)| f.id == id).map(|(_, d)| d.clone()).unwrap_or_default())
-        }
-        fn delete(&mut self, id: &str) -> Result<(), SyncError> {
-            self.files.retain(|(f, _)| f.id != id);
-            Ok(())
         }
         fn set_props(&mut self, id: &str, props: &HashMap<String, String>) -> Result<(), SyncError> {
             for (f, _) in &mut self.files {
@@ -443,34 +379,34 @@ mod tests {
     }
 
     #[test]
-    fn disconnect_and_continue_as_another_register() {
+    fn disconnect_and_connect_again() {
         let dir = std::env::temp_dir().join(format!("qrkasa-sync-test2-{}", std::process::id()));
         let mut store = Memory::default();
-        let a = run(&mut store, &job("A", "2026-01-01", 0, &dir)).unwrap();
+        run(&mut store, &job("A", "2026-01-01", 0, &dir)).unwrap();
         let b = run(&mut store, &job("B", "2026-02-01", 0, &dir)).unwrap();
         let a_file = b.devices.iter().find(|d| d.name == "Phone A").unwrap().file_id.clone();
-        assert_eq!(a.devices.len(), 1);
 
         // B disconnects A: A stops, its file stays
         disconnect(&mut store, &a_file, "B's phone").unwrap();
         let stopped = run(&mut store, &job("A", "2026-01-01", 0, &dir)).unwrap();
         assert!(matches!(stopped.stopped, Some(Stop::Disconnected { .. })));
         assert_eq!(store.files.len(), 2);
+        let seen = run(&mut store, &job("B", "2026-02-01", 1, &dir)).unwrap();
+        assert!(seen.devices.iter().any(|d| d.name == "Phone A" && d.disconnected.is_some()));
 
-        // a new installation C continues as A
-        run(&mut store, &job("C", "2026-03-01", 0, &dir)).unwrap();
-        let sw = switch(&mut store, "C", "inst-C", true, "Phone A", "C's phone").unwrap();
-        assert_eq!(sw.file.id, a_file);
-        assert_eq!(store.files.len(), 2); // C's empty file is gone
-        let mut as_a = job("A", "2026-01-01", 0, &dir);
-        as_a.instance = "inst-C".into();
-        let ok = run(&mut store, &as_a).unwrap();
-        assert!(ok.stopped.is_none() && ok.uploaded);
+        // A signs in again: connected again, same number
+        let mut again = job("A", "2026-01-01", 0, &dir);
+        again.claim = true;
+        let ok = run(&mut store, &again).unwrap();
+        assert!(ok.stopped.is_none() && ok.uploaded && ok.device_no == 0);
+        let seen = run(&mut store, &job("B", "2026-02-01", 1, &dir)).unwrap();
+        assert!(seen.devices.iter().all(|d| d.disconnected.is_none()));
 
-        // the old A shows up again: someone else writes its file now
-        let mut old = job("A", "2026-01-01", 0, &dir);
-        old.claim = true;
-        assert_eq!(run(&mut store, &old).unwrap().stopped, Some(Stop::Taken));
+        // another installation with A's data (system backup) may not write A's file
+        let mut copy = job("A", "2026-01-01", 0, &dir);
+        copy.instance = "inst-copy".into();
+        copy.claim = true;
+        assert_eq!(run(&mut store, &copy).unwrap().stopped, Some(Stop::Taken));
         let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -199,7 +199,6 @@ export global Api {
     callback verify-eet();
     callback remove-token();
     callback backup-export();
-    callback backup-import();
 
     // ------------------------------------------------------------ synchronisation
     // sign-in available on this platform yet
@@ -216,6 +215,8 @@ export global Api {
     // removing another device is confirmed in the UI first
     // "Disconnect" another device's register (file ID)
     callback sync-remove(string);
+    // "Back up" one register of the list (file ID)
+    callback sync-backup(string);
     // the own register's history (last events, one per line)
     in property <string> sync-log;
 }
