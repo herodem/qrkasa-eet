@@ -5,7 +5,8 @@
 *.p12
 *.pfx
 !crates/qrkasa-core/tests/fixtures/*.p12
-certs/
+# public EET 2.0 playground test certificates (eet.gov.cz)
+!test-certs/*.p12
 
 # generated on the Mac by xcodegen
 *.xcodeproj
