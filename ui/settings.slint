@@ -178,6 +178,7 @@ export component SettingsPage inherits Rectangle {
                     Field {
                         label: Tr.t("settings.unit");
                         hint: Tr.t("settings.unit_hint");
+                        error: Api.unit-error;
                         LineEdit {
                             text <=> Api.unit-id;
                             input-type: InputType.number;
@@ -185,6 +186,7 @@ export component SettingsPage inherits Rectangle {
                     }
                     Field {
                         label: Tr.t("settings.register");
+                        error: Api.register-error;
                         LineEdit {
                             text <=> Api.register-id;
                         }

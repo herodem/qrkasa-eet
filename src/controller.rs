@@ -1507,6 +1507,8 @@ impl Ctrl {
             api.set_recipient(st.recipient.as_str().into());
             api.set_fio_token(SharedString::new());
             api.set_account_error(SharedString::new());
+            api.set_unit_error(SharedString::new());
+            api.set_register_error(SharedString::new());
             api.set_page(Page::Settings);
         }
         self.refresh_settings();
@@ -1593,6 +1595,28 @@ impl Ctrl {
             api.set_vs_error(e.into());
             return false;
         }
+        // registration unit: 1–999999999; an unusual format is only pointed out (EET warns)
+        let unit_text = api.get_unit_id().trim().to_string();
+        let unit = if unit_text.is_empty() {
+            Some(0)
+        } else {
+            unit_text.parse::<u32>().ok().filter(|u| eet::check_unit_id(*u).is_ok())
+        };
+        let Some(unit) = unit else {
+            api.set_unit_error(i18n::t(&lang, "settings.unit_invalid").into());
+            return false;
+        };
+        let unit_warning = unit != 0 && matches!(eet::check_unit_id(unit), Ok(false));
+        api.set_unit_error(if unit_warning { i18n::t(&lang, "settings.unit_unusual") } else { String::new() }.into());
+        // register ID: what EET accepts (no diacritics, at most 20 characters); checked when
+        // it changes – an old invalid one must not block saving the other settings
+        let register_text = api.get_register_id().trim().to_string();
+        let register_changed = register_text != self.s.borrow().settings.register_id;
+        if register_changed && !register_text.is_empty() && eet::check_register_id(&register_text).is_err() {
+            api.set_register_error(i18n::t(&lang, "settings.register_invalid").into());
+            return false;
+        }
+        api.set_register_error(SharedString::new());
         // the register name goes into every receipt: it changes only while there is none,
         // and never to the name of another synchronised register (active or disconnected)
         let register = api.get_register_id().trim().to_string();
@@ -1627,12 +1651,7 @@ impl Ctrl {
             let mut s = self.s.borrow_mut();
             let st = &mut s.settings;
             st.vs_template = vs_template;
-            let unit = api.get_unit_id().trim().to_string();
-            if unit.is_empty() {
-                st.unit_id = 0;
-            } else if let Ok(unit) = unit.parse::<u32>() {
-                st.unit_id = unit;
-            }
+            st.unit_id = unit;
             st.register_id = if register.is_empty() { crate::device::new_register_id() } else { register };
             st.account = account;
             st.recipient = api.get_recipient().trim().to_string();

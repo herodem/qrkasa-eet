@@ -135,13 +135,27 @@ fn check_eic(field: &'static str, s: &str) -> Result<()> {
     Ok(())
 }
 
+/// Checks a register ID (`id_pokl`) against the XSD mask: 1–20 characters from
+/// `[0-9a-zA-Z.,:;/#-_ ]` (no diacritics).
+pub fn check_register_id(s: &str) -> Result<()> {
+    check_id("id_pokl", s, 20)
+}
+
+/// Checks a registration unit number (`id_jednotky`): 1–999999999. Returns `true` when
+/// it also has the expected format (at least 2 digits, the last one 1–4) – otherwise EET
+/// accepts it with warning 6.
+pub fn check_unit_id(unit: u32) -> Result<bool> {
+    if unit == 0 || unit > 999_999_999 {
+        return Err(invalid("id_jednotky", "expected 1–999999999"));
+    }
+    Ok(unit >= 10 && (1..=4).contains(&(unit % 10)))
+}
+
 /// Validates the configuration and sale against the XSD masks.
 pub fn validate(cfg: &RegisterConfig, sale: &Sale) -> Result<()> {
     check_eic("eic_popl", &cfg.eic)?;
-    if cfg.unit_id == 0 || cfg.unit_id > 999_999_999 {
-        return Err(invalid("id_jednotky", "expected 1–999999999"));
-    }
-    check_id("id_pokl", &cfg.register_id, 20)?;
+    check_unit_id(cfg.unit_id)?;
+    check_register_id(&cfg.register_id)?;
     check_id("porad_cis", &sale.receipt_no, 25)?;
     sale.total.check_eet_range()
 }
@@ -408,6 +422,13 @@ mod tests {
         cfg.eic = "CZ00000019".into();
         cfg.register_id = "ü".into();
         assert!(validate(&cfg, &sale).is_err());
+        assert!(check_register_id("Galaxy A51 7K3Q").is_ok());
+        assert!(check_register_id("Pokladna č. 1").is_err());
+        assert!(check_register_id("123456789012345678901").is_err());
+        assert_eq!(check_unit_id(243).ok(), Some(true));
+        assert_eq!(check_unit_id(5).ok(), Some(false));
+        assert_eq!(check_unit_id(245).ok(), Some(false));
+        assert!(check_unit_id(0).is_err());
     }
 
     #[test]

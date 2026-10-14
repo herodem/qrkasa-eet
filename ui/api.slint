@@ -185,6 +185,9 @@ export global Api {
     callback vs-template-edited(string);
     in-out property <string> fio-token;
     in property <string> account-error;
+    // registration unit / register ID: invalid value (or, for the unit, an unusual format)
+    in property <string> unit-error;
+    in property <string> register-error;
     in property <bool> has-cert;
     in property <string> cert-text;
     // phones: where to copy the .p12 file
