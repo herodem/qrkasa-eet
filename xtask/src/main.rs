@@ -9,7 +9,11 @@
 //! cargo xtask build all            everything this computer can build
 //! cargo xtask install android      build a debug APK and install it on the connected phone
 //!                                  (`--release`: an optimised build, as users get it)
+//! cargo xtask run                  build and start the app on this computer (debug)
 //! ```
+//! `--dev-pin <PIN>` (debug builds): the PIN that opens the developer mode in the app
+//! (Ctrl+Shift+D, or 7 taps on the title on a phone); the same as setting QRKASA_DEV_PIN.
+//!
 //! Add `--debug` for a debug build. Android needs cargo-ndk, the Android SDK/NDK and Gradle
 //! (`gradle` on PATH or `android/gradlew`); iOS needs a Mac with Xcode and XcodeGen.
 
@@ -20,7 +24,8 @@ use std::{env, fs};
 const APP: &str = "qrkasa-eet";
 
 fn main() {
-    let args: Vec<String> = env::args().skip(1).collect();
+    let mut args: Vec<String> = env::args().skip(1).collect();
+    take_dev_pin(&mut args);
     let debug = args.iter().any(|a| a == "--debug");
     let words: Vec<&str> = args.iter().map(String::as_str).filter(|a| !a.starts_with("--")).collect();
     match words.as_slice() {
@@ -32,13 +37,48 @@ fn main() {
         ["build", platform] => build(platform, debug),
         ["install", "android"] if args.iter().any(|a| a == "--release") => gradle(&["installRelease"]),
         ["install", "android"] => gradle(&["installDebug"]),
+        ["run"] => {
+            let mut cmd = Command::new("cargo");
+            cmd.args(["run", "--bin", APP]);
+            if args.iter().any(|a| a == "--release") {
+                cmd.arg("--release");
+            }
+            run(&mut cmd, &root());
+        }
         _ => usage(),
+    }
+}
+
+/// `--dev-pin <PIN>` / `--dev-pin=<PIN>`: removed from the arguments and handed to the
+/// build (cargo, Gradle → cargo-ndk) as QRKASA_DEV_PIN.
+fn take_dev_pin(args: &mut Vec<String>) {
+    let mut pin = None;
+    let mut i = 0;
+    while i < args.len() {
+        if let Some(value) = args[i].strip_prefix("--dev-pin=") {
+            pin = Some(value.to_string());
+            args.remove(i);
+        } else if args[i] == "--dev-pin" {
+            args.remove(i);
+            if i < args.len() {
+                pin = Some(args.remove(i));
+            }
+        } else {
+            i += 1;
+        }
+    }
+    if let Some(pin) = pin {
+        if args.iter().any(|a| a == "--release") {
+            eprintln!("note: the developer mode exists in debug builds only; --dev-pin has no effect with --release");
+        }
+        env::set_var("QRKASA_DEV_PIN", pin);
     }
 }
 
 fn usage() -> ! {
     eprintln!("usage: cargo xtask build <windows|linux|macos|android|ios|all> [--debug]");
-    eprintln!("       cargo xtask install android [--release]");
+    eprintln!("       cargo xtask install android [--release] [--dev-pin <PIN>]");
+    eprintln!("       cargo xtask run [--release] [--dev-pin <PIN>]");
     exit(2)
 }
 
