@@ -13,6 +13,34 @@ plugins {
 val rustRoot = rootProject.projectDir.parentFile
 val jniLibsDir = layout.buildDirectory.dir("rustJniLibs")
 
+// ---------------------------------------------------------------- version from git
+// The same rules as the app (build.rs, src/version.rs): the version from the latest tag
+// vX.Y.Z, development builds get the build number (commits since the tag) appended.
+// versionCode = all commits, so it always grows (Google Play needs that);
+// QRKASA_VERSION_CODE still overrides it.
+
+/** Output of a git command in the repository, null when git or the repository is missing. */
+fun git(vararg args: String): String? = try {
+    val run = providers.exec {
+        commandLine("git", *args)
+        workingDir = rustRoot
+        isIgnoreExitValue = true
+    }
+    if (run.result.get().exitValue == 0) run.standardOutput.asText.get().trim().ifEmpty { null } else null
+} catch (e: Exception) {
+    null
+}
+
+val gitTag = git("describe", "--tags", "--abbrev=0", "--match", "v[0-9]*")
+val gitVersion = gitTag?.removePrefix("v") ?: "0.1.0"
+val gitBuild = if (gitTag != null) git("rev-list", "--count", "$gitTag..HEAD") else git("rev-list", "--count", "HEAD")
+val gitDirty = git("status", "--porcelain", "--untracked-files=no") != null
+val gitReleased = !gitDirty && git("describe", "--tags", "--exact-match", "--match", "v[0-9]*", "HEAD") != null
+val appVersionName = if (gitReleased || gitBuild == null) gitVersion else "$gitVersion.$gitBuild"
+val appVersionCode = providers.environmentVariable("QRKASA_VERSION_CODE").orNull?.toInt()
+    ?: git("rev-list", "--count", "HEAD")?.toInt()
+    ?: 1
+
 android {
     namespace = "cz.qrkasaeet.app"
     compileSdk = 36
@@ -26,8 +54,8 @@ android {
         applicationId = "cz.qrkasaeet.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = providers.environmentVariable("QRKASA_VERSION_CODE").getOrElse("1").toInt()
-        versionName = "0.1.0"
+        versionCode = appVersionCode
+        versionName = appVersionName
         ndk {
             abiFilters += listOf("arm64-v8a")
         }

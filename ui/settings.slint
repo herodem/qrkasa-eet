@@ -424,6 +424,14 @@ export component SettingsPage inherits Rectangle {
                             }
                         }
                     }
+
+                    // ---------------------------------------------- version
+                    Text {
+                        text: Tr.t("settings.version") + " " + Api.app-version;
+                        font-size: 12px;
+                        color: Theme.on-surface-variant;
+                        wrap: word-wrap;
+                    }
                 }
             }
         }

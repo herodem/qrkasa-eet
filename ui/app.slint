@@ -13,7 +13,7 @@ import { ConfirmDialog, PasswordDialog, ReceiptSheet, ResultDialog, Toast } from
 export { Api, Tr, Page, ReceiptRow, DetailRow, IncomingRow, SyncDeviceRow }
 
 export component AppWindow inherits Window {
-    title: "QR Kasa EET";
+    title: Api.window-title;
     icon: @image-url("icons/app.png");
     preferred-width: 1000px;
     preferred-height: 720px;

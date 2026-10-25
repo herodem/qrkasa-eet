@@ -467,6 +467,7 @@ impl Ctrl {
         api.set_register_filters(ModelRc::from(ctrl.filter_labels.clone()));
         api.set_sync_available(cfg!(any(target_os = "windows", target_os = "linux", target_os = "macos", target_os = "android")));
         api.set_touch(cfg!(any(target_os = "android", target_os = "ios")));
+        api.set_window_title(format!("QR Kasa EET {}", crate::version::short()).into());
         let names: Vec<SharedString> = LANGUAGES.iter().map(|(_, n)| SharedString::from(*n)).collect();
         api.set_languages(ModelRc::new(VecModel::from(names)));
         ctrl.bind(&api);
@@ -2659,6 +2660,7 @@ impl Ctrl {
         let api = ui.global::<Api>();
         let s = self.s.borrow();
         let lang = s.lang();
+        api.set_app_version(crate::version::full(&lang).into());
         api.set_busy(s.busy());
         api.set_has_cert(s.cert.is_some());
         api.set_cert_text(

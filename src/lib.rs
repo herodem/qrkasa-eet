@@ -21,6 +21,7 @@ mod model;
 mod qr;
 mod store;
 mod sync;
+mod version;
 mod vs;
 
 use store::{Dirs, Store};
